@@ -56,6 +56,11 @@ jobs:
           cargo test --locked -- --nocapture > test-out.txt 2>&1
           code=$?
           tail -n 80 test-out.txt >> "$GITHUB_STEP_SUMMARY"
+          if [ "$code" -ne 0 ]; then
+            tail -n 40 test-out.txt | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+          fi
           exit $code
 
   macos:
