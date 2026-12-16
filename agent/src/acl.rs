@@ -84,6 +84,18 @@ pub fn folder_grants(service_sid: Option<&str>) -> Vec<Grant> {
     out
 }
 
+/// The grant list for the parent folder (%ProgramData%\GlassNet). SYSTEM and Administrators keep full control; the
+/// service account gets read and execute only, so it can traverse the folder and read its security (READ_CONTROL)
+/// when it verifies the managed folder. Nothing inherits: the service gets no write right on the parent, and nothing
+/// reaches sibling folders.
+pub fn parent_grants(service_sid: &str) -> Vec<Grant> {
+    vec![
+        grant(SID_SYSTEM, Rights::Full, false),
+        grant(SID_ADMINS, Rights::Full, false),
+        grant(service_sid, Rights::ReadExecute, false),
+    ]
+}
+
 /// The SDDL DACL for a grant list: `D:P` (protected, no inherited entries) followed by one allow entry per grant.
 /// Every Windows DACL write goes through this, so the grant lists above are the only place the rules are written.
 pub fn sddl(grants: &[Grant]) -> String {
@@ -152,6 +164,18 @@ pub fn evaluate(owner: &str, aces: &[Ace], allow_service_accounts: bool) -> Resu
         let known = ace.sid == SID_SYSTEM || ace.sid == SID_ADMINS || is_service;
         if !known {
             return Err(format!("unexpected access for {}", ace.sid));
+        }
+        // A service account gets exactly one of two masks: read and execute (the parent folder, the program) or
+        // Modify (the data folder). Full control is never accepted for it.
+        if is_service && ace.mask != Rights::ReadExecute.mask() && ace.mask != Rights::Modify.mask()
+        {
+            return Err(format!(
+                "{} has access mask 0x{:08X}; a service account may have only read and execute (0x{:08X}) or modify (0x{:08X})",
+                ace.sid,
+                ace.mask,
+                Rights::ReadExecute.mask(),
+                Rights::Modify.mask()
+            ));
         }
     }
     for must in [SID_SYSTEM, SID_ADMINS] {
@@ -229,7 +253,7 @@ mod tests {
     fn freshly_installed_folder_passes_with_and_without_the_service() {
         assert_eq!(evaluate(SID_ADMINS, &installed(), false), Ok(()));
         let mut with_svc = installed();
-        with_svc.push(Ace::allow(SVC));
+        with_svc.push(svc_ace(MASK_MODIFY));
         assert_eq!(evaluate(SID_ADMINS, &with_svc, true), Ok(()));
     }
 
@@ -374,6 +398,90 @@ mod tests {
     #[test]
     fn system_can_own_the_folder() {
         assert_eq!(evaluate(SID_SYSTEM, &installed(), false), Ok(()));
+    }
+
+    fn svc_ace(mask: u32) -> Ace {
+        Ace {
+            allow: true,
+            inherited: false,
+            sid: SVC.into(),
+            mask,
+        }
+    }
+
+    /// The parent grant list, as the Ace list Windows reads back once it is applied (masks from `Rights::mask`).
+    fn aces_from(grants: &[Grant]) -> Vec<Ace> {
+        grants
+            .iter()
+            .map(|g| Ace {
+                allow: true,
+                inherited: false,
+                sid: g.sid.clone(),
+                mask: g.rights.mask(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn parent_grants_are_non_inheriting_and_give_the_service_read_execute_only() {
+        let g = parent_grants(SVC);
+        assert_eq!(g.len(), 3);
+        assert!(g.iter().all(|x| !x.inherit), "nothing inherits to children");
+        assert_eq!(
+            sddl(&g),
+            format!("D:P(A;;FA;;;S-1-5-18)(A;;FA;;;S-1-5-32-544)(A;;FRFX;;;{SVC})")
+        );
+    }
+
+    #[test]
+    fn parent_with_read_execute_for_the_service_passes_evaluate() {
+        // The parent after grant_service: SYSTEM, Administrators and the service ReadExecute, none inherited.
+        let aces = aces_from(&parent_grants(SVC));
+        assert_eq!(evaluate(SID_ADMINS, &aces, true), Ok(()));
+        // Before grant_service the parent has only SYSTEM and Administrators, and that passes too.
+        assert_eq!(evaluate(SID_ADMINS, &installed(), true), Ok(()));
+    }
+
+    #[test]
+    fn service_read_execute_on_parent_is_refused_when_service_accounts_are_not_expected() {
+        let aces = aces_from(&parent_grants(SVC));
+        assert!(evaluate(SID_ADMINS, &aces, false)
+            .unwrap_err()
+            .contains(&format!("unexpected access for {SVC}")));
+    }
+
+    #[test]
+    fn service_modify_on_data_folder_passes_evaluate() {
+        let aces = aces_from(&folder_grants(Some(SVC)));
+        assert_eq!(evaluate(SID_ADMINS, &aces, true), Ok(()));
+    }
+
+    #[test]
+    fn service_full_control_is_refused_on_parent_and_data_folder() {
+        // The service must never hold FILE_ALL_ACCESS, on either folder.
+        let aces = vec![
+            Ace::allow(SID_SYSTEM),
+            Ace::allow(SID_ADMINS),
+            svc_ace(MASK_FILE_ALL_ACCESS),
+        ];
+        let err = evaluate(SID_ADMINS, &aces, true).unwrap_err();
+        assert!(
+            err.contains(SVC) && err.contains("0x001F01FF") && err.contains("may have only"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn service_with_an_arbitrary_mask_is_refused() {
+        // One write bit more than ReadExecute is not a grant the rules name.
+        let aces = vec![
+            Ace::allow(SID_SYSTEM),
+            Ace::allow(SID_ADMINS),
+            svc_ace(0x0012_00AB),
+        ];
+        assert!(evaluate(SID_ADMINS, &aces, true)
+            .unwrap_err()
+            .contains("0x001200AB"));
     }
 }
 

@@ -99,10 +99,14 @@ pub fn refuse_reparse_chain(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Gives the service account modify rights (it writes services.json, status.json and agent.log here). The whole
-/// folder DACL is set from `acl::folder_grants`: SYSTEM and Administrators full control, the service modify, nothing
-/// inherited from the parent.
+/// Gives the service account read and execute on the parent folder (%ProgramData%\GlassNet), so it can read the
+/// parent's security when it verifies the managed folder (without that, the service fails with Windows error 5). The
+/// parent is set from `acl::parent_grants`: SYSTEM and Administrators full control, the service read and execute,
+/// nothing inherited. Then the managed folder is set from `acl::folder_grants`: SYSTEM and Administrators full control,
+/// the service modify, nothing inherited from the parent.
 pub fn grant_service(dir: &Path, sid: &str) -> Result<(), String> {
+    let parent = parent_of(dir)?;
+    set_protected_dacl(parent, &acl::parent_grants(sid), true)?;
     set_protected_dacl(dir, &acl::folder_grants(Some(sid)), true)
 }
 
@@ -900,12 +904,83 @@ mod tests {
             return;
         }
         let root = scratch("owner-refused");
-        let data = root.join("Agent");
+        let parent = root.join("GlassNet");
+        let data = parent.join("Agent");
         fs::create_dir_all(&data).unwrap();
         let result = grant_service(&data, TEST_SVC);
+        unlock(&parent);
         unlock(&data);
         let err = result.unwrap_err();
         assert!(err.contains("owner") && err.contains("elevated"), "{err}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The DACLs `grant_service` writes, applied with the same SDDL and read back, pass the rules `verify` applies
+    /// once the owner is Administrators. Runs without elevation: the owner is not changed here, so the owner check
+    /// is replaced by the one `acl::evaluate` makes on the owner it is given.
+    #[test]
+    fn grant_dacls_pass_the_verify_rules_for_both_folders() {
+        let root = scratch("grant-dacl");
+        let parent = root.join("GlassNet");
+        let data = parent.join("Agent");
+        fs::create_dir_all(&data).unwrap();
+        let p = set_dacl_only(&parent, &acl::parent_grants(TEST_SVC));
+        let d = set_dacl_only(&data, &acl::folder_grants(Some(TEST_SVC)));
+        let parent_aces = read_security(&parent).map(|(_, a)| a);
+        let data_aces = read_security(&data).map(|(_, a)| a);
+        unlock(&parent);
+        unlock(&data);
+        p.unwrap();
+        d.unwrap();
+        assert_eq!(
+            acl::evaluate(acl::SID_ADMINS, &parent_aces.unwrap(), true),
+            Ok(())
+        );
+        assert_eq!(
+            acl::evaluate(acl::SID_ADMINS, &data_aces.unwrap(), true),
+            Ok(())
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Elevated only: `grant_service` sets and reads back both the parent (SYSTEM, Administrators, service
+    /// ReadExecute) and the data folder (SYSTEM, Administrators, service Modify), then `verify` passes on the data
+    /// folder. Before the grant, `ensure` and `verify` also pass on a folder whose parent has SYSTEM and Admins only.
+    #[test]
+    fn grant_service_sets_and_reads_back_parent_and_dir_and_verify_passes() {
+        if !is_elevated() {
+            eprintln!("SKIPPED grant_service_sets_and_reads_back_parent_and_dir_and_verify_passes: not elevated; owner change needs an Administrator");
+            return;
+        }
+        let root = scratch("grant-elevated");
+        let parent = root.join("GlassNet");
+        let data = parent.join("Agent");
+        fs::create_dir_all(&data).unwrap();
+        // Before the grant: parent and folder hold SYSTEM+Admins only. That is a valid folder, so verify passes.
+        set_protected_dacl(&parent, &acl::folder_grants(None), true).unwrap();
+        set_protected_dacl(&data, &acl::folder_grants(None), true).unwrap();
+        let before = verify(&data);
+        let granted = grant_service(&data, TEST_SVC);
+        let parent_aces = read_security(&parent);
+        let data_aces = read_security(&data);
+        let owners = [read_owner(&parent), read_owner(&data)];
+        let verified = verify(&data);
+        unlock(&parent);
+        unlock(&data);
+        granted.unwrap();
+        for o in owners {
+            assert_eq!(o.unwrap(), acl::SID_ADMINS);
+        }
+        let (_, parent_aces) = parent_aces.unwrap();
+        let (_, data_aces) = data_aces.unwrap();
+        assert_eq!(parent_aces.len(), 3, "{parent_aces:?}");
+        assert!(parent_aces.iter().all(|a| !a.inherited));
+        let svc_parent = parent_aces.iter().find(|a| a.sid == TEST_SVC).unwrap();
+        assert_eq!(svc_parent.mask, 0x0012_00A9);
+        let svc_data = data_aces.iter().find(|a| a.sid == TEST_SVC).unwrap();
+        assert_eq!(svc_data.mask, 0x0013_01BF);
+        verified.unwrap();
+        before.unwrap();
         let _ = fs::remove_dir_all(&root);
     }
 

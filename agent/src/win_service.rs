@@ -65,20 +65,27 @@ fn run_service() -> Result<(), WsError> {
         &handle,
         ServiceState::Running,
         ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
+        ServiceExitCode::Win32(0),
     )?;
     let path = CONFIG
         .get()
         .cloned()
         .unwrap_or_else(config::default_config_path);
     let result = runloop::run(&path, stop);
+    // A startup or run failure must reach the SCM as a failure: exit 0 would make a broken service look like a clean stop.
+    let exit_code = match &result {
+        Ok(()) => ServiceExitCode::Win32(0),
+        Err(e) => {
+            crate::error_log!("{e}");
+            ServiceExitCode::ServiceSpecific(1)
+        }
+    };
     set_state(
         &handle,
         ServiceState::Stopped,
         ServiceControlAccept::empty(),
+        exit_code,
     )?;
-    if let Err(e) = result {
-        crate::error_log!("{e}");
-    }
     Ok(())
 }
 
@@ -86,12 +93,13 @@ fn set_state(
     handle: &windows_service::service_control_handler::ServiceStatusHandle,
     state: ServiceState,
     accept: ServiceControlAccept,
+    exit_code: ServiceExitCode,
 ) -> Result<(), WsError> {
     handle.set_service_status(ServiceStatus {
         service_type: ServiceType::OWN_PROCESS,
         current_state: state,
         controls_accepted: accept,
-        exit_code: ServiceExitCode::Win32(0),
+        exit_code,
         checkpoint: 0,
         wait_hint: Duration::from_secs(5),
         process_id: None,
