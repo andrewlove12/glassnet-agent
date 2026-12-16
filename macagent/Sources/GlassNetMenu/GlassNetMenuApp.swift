@@ -78,7 +78,7 @@ struct MenuPanel: View {
                     }
                 }
             }
-            if model.detailsLoaded { subnetsCard }
+            subnetsCard
             subnetCard
             actions
             if let message = model.message {
@@ -150,7 +150,7 @@ struct MenuPanel: View {
                         Text(net).font(.callout.monospaced())
                     }
                 case nil:
-                    EmptyView()
+                    Text("Loads with the service results.").font(.caption).foregroundStyle(Theme.secondary)
                 }
             }
         }
@@ -163,6 +163,7 @@ struct MenuPanel: View {
                 Text("Home ranges only, no broader than /16 (IPv4) or /48 (IPv6). Example: 192.168.20.0/24")
                     .font(.caption)
                     .foregroundStyle(Theme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 TextField("192.168.20.0/24", text: $subnetText)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(saveSubnet)

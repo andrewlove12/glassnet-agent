@@ -71,6 +71,8 @@ struct Panel {
     subnet_text: String,
     subnet_error: Option<String>,
     confirm_uninstall: bool,
+    /// Height last sent to the window, so the window is resized only when the content height changes.
+    sent_height: f32,
     tx: Sender<Job>,
     rx: Receiver<Job>,
 }
@@ -82,7 +84,7 @@ pub fn run() -> i32 {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("GlassNet Agent")
-            .with_inner_size([340.0, 640.0])
+            .with_inner_size([340.0, 420.0])
             .with_resizable(false)
             .with_icon(icon),
         ..Default::default()
@@ -215,6 +217,7 @@ impl Panel {
             subnet_text: String::new(),
             subnet_error: None,
             confirm_uninstall: false,
+            sent_height: 0.0,
             tx,
             rx,
         }
@@ -341,7 +344,9 @@ impl Panel {
                     for s in &d.services {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(&s.name).color(TEXT));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            // A fixed-height row for the right-aligned value: right_to_left in a plain row would take
+                            // the whole remaining height and stretch the card.
+                            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 18.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if s.ok {
                                     let text = s.latency_ms.map(|ms| format!("{ms:.0} ms")).unwrap_or_else(|| "up".into());
                                     ui.label(RichText::new(text).size(12.0).color(GOOD));
@@ -364,11 +369,15 @@ impl Panel {
         ui.add_space(8.0);
     }
 
+    /// Always shown. Before the admin load, the header stays and the load link stays in the service card above (one link).
     fn subnets_card(&self, ui: &mut egui::Ui) {
-        let Some(d) = &self.details else { return };
         card(ui, |ui| {
             ui.label(RichText::new("Allowed subnets").size(13.0).strong().color(TEXT));
             ui.add_space(4.0);
+            let Some(d) = &self.details else {
+                ui.label(RichText::new("Loads with the service results.").size(12.0).color(SECONDARY));
+                return;
+            };
             match &d.subnets {
                 Ok(Subnets::Default) => {
                     ui.label(RichText::new("This computer's own subnet").size(12.0).color(SECONDARY));
@@ -410,13 +419,11 @@ impl Panel {
                 ui.label(RichText::new(err).size(12.0).color(BAD));
             }
             ui.add_space(6.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let allow = egui::Button::new(RichText::new("Allow").color(Color32::WHITE)).fill(ACCENT);
-                let can = !self.busy && self.installed() && !self.subnet_text.trim().is_empty();
-                if ui.add_enabled(can, allow).clicked() {
-                    *action = Action::AllowSubmit;
-                }
-            });
+            let allow = egui::Button::new(RichText::new("Allow").color(Color32::WHITE)).fill(ACCENT);
+            let can = !self.busy && self.installed() && !self.subnet_text.trim().is_empty();
+            if ui.add_enabled(can, allow).clicked() {
+                *action = Action::AllowSubmit;
+            }
         });
         ui.add_space(8.0);
     }
@@ -441,12 +448,10 @@ impl Panel {
                         if ui.button("Cancel").clicked() {
                             *action = Action::CancelUninstall;
                         }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let yes = egui::Button::new(RichText::new("Uninstall").color(Color32::WHITE)).fill(BAD);
-                            if ui.add(yes).clicked() {
-                                *action = Action::ConfirmUninstall;
-                            }
-                        });
+                        let yes = egui::Button::new(RichText::new("Uninstall").color(Color32::WHITE)).fill(BAD);
+                        if ui.add(yes).clicked() {
+                            *action = Action::ConfirmUninstall;
+                        }
                     });
                 });
             }
@@ -482,10 +487,10 @@ impl eframe::App for Panel {
         self.drain_jobs();
 
         let mut action = Action::None;
-        egui::CentralPanel::default()
+        let panel = egui::CentralPanel::default()
             .frame(Frame::new().fill(BASE).inner_margin(Margin::same(14)))
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+                let content = ui.vertical(|ui| {
                     self.header(ui);
                     self.status_card(ui, &mut action);
                     self.subnets_card(ui);
@@ -496,7 +501,15 @@ impl eframe::App for Panel {
                         ui.label(RichText::new(m).size(12.0).color(SECONDARY));
                     }
                 });
+                content.response.rect.height()
             });
+        // The window is only as tall as its content (14 px panel margin above and below).
+        let want = (panel.inner + 28.0).ceil();
+        if (want - self.sent_height).abs() > 0.5 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(340.0, want)));
+            self.sent_height = want;
+            ctx.request_repaint();
+        }
         self.apply(action, ctx);
     }
 }
