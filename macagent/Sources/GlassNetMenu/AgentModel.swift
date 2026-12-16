@@ -23,7 +23,25 @@ final class AgentModel: ObservableObject {
     @Published var message: String?
     @Published var busy = false
 
+    /// `-preview` launch argument: a window with demo data. Reads and actions never touch the real agent.
+    static let previewMode = CommandLine.arguments.contains("-preview")
+
+    init() {
+        guard Self.previewMode else { return }
+        installed = true
+        running = true
+        agentName = "Living room"
+        paired = true
+        lastResult = "ok"
+        services = [
+            ServiceRow(id: "Jellyfin", ok: true, latencyMs: 18, detail: nil),
+            ServiceRow(id: "Proxmox VE", ok: true, latencyMs: 6, detail: nil),
+        ]
+        detailsLoaded = true
+    }
+
     func refresh() async {
+        guard !Self.previewMode else { return }
         installed = FileManager.default.fileExists(atPath: AgentPaths.installedBinary)
         running = await daemonRunning()
     }
@@ -104,6 +122,10 @@ final class AgentModel: ObservableObject {
     /// Runs one action, keeps `busy` set, and turns a failure into the message line.
     @discardableResult
     private func perform(_ label: String, _ work: @escaping () async throws -> Void) async -> Bool {
+        guard !Self.previewMode else {
+            message = "Preview: nothing changed."
+            return false
+        }
         busy = true
         message = label
         defer { busy = false }

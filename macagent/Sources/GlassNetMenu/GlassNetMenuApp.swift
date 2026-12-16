@@ -4,11 +4,17 @@ import SwiftUI
 
 @main
 struct GlassNetMenuApp: App {
-    @StateObject private var model = AgentModel()
+    @StateObject private var model: AgentModel
 
     init() {
         // No Dock icon and no app menu: the menu bar item is the whole UI (LSUIElement in the bundle's Info.plist too).
         NSApplication.shared.setActivationPolicy(.accessory)
+        let model = AgentModel()
+        _model = StateObject(wrappedValue: model)
+        if AgentModel.previewMode {
+            // -preview: also show the panel as a normal window with demo data, so a screenshot tool can see it.
+            DispatchQueue.main.async { PreviewWindow.show(model: model) }
+        }
     }
 
     var body: some Scene {
@@ -21,9 +27,29 @@ struct GlassNetMenuApp: App {
     }
 }
 
+/// The -preview window. Kept alive in a static so it is not released after show().
+@MainActor
+enum PreviewWindow {
+    private static var window: NSWindow?
+
+    static func show(model: AgentModel) {
+        let controller = NSHostingController(rootView: MenuPanel(model: model, width: 340))
+        let window = NSWindow(contentViewController: controller)
+        window.title = "GlassNet Agent"
+        window.styleMask = [.titled, .closable]
+        window.isReleasedWhenClosed = false
+        window.center()
+        self.window = window
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+}
+
 struct MenuPanel: View {
     @ObservedObject var model: AgentModel
-    @State private var showingSubnet = false
+    var width: CGFloat = 320
+    // The preview opens the subnet card so it shows in the screenshot.
+    @State private var showingSubnet = AgentModel.previewMode
     @State private var subnetText = ""
     @State private var subnetError: String?
     @State private var confirmUninstall = false
@@ -64,7 +90,7 @@ struct MenuPanel: View {
             }
         }
         .padding(14)
-        .frame(width: 320)
+        .frame(width: width)
         .background(Theme.base)
         .task { await model.refresh() }
         .confirmationDialog("Remove the GlassNet agent service?", isPresented: $confirmUninstall) {
