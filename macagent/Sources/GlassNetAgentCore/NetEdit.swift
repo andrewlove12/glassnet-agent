@@ -14,6 +14,43 @@ public func validateProbeEntry(_ entry: String) throws -> String {
     return nets[0].description
 }
 
+/// The text `networks` prints, from the config text alone. Mirrors agent/src/netedit.rs networks_listing, so both
+/// platforms print the same thing. Key absent: "" (this machine's own subnet). Key present and empty: "none\n".
+/// Otherwise each entry in canonical form, one per line, checked with the same limits as validateProbeEntry.
+public func networksListing(_ text: String) throws -> String {
+    let cfg = try AgentConfig.parse(text)
+    let raw = try MiniTOML.parse(text)
+    guard raw["probe_networks"] != nil else { return "" }
+    if cfg.probeNetworks.isEmpty { return "none\n" }
+    do {
+        let nets = try parseNetworks(cfg.probeNetworks, allowLinkLocal: cfg.allowLinkLocal)
+        return nets.map { "\($0.description)\n" }.joined()
+    } catch {
+        throw AgentError("config: \(error)")
+    }
+}
+
+/// The `networks` output for the config in `store`. No folder or no config file: "" (this machine's own subnet).
+public func networksOutput(store: SecureStore) throws -> String {
+    guard store.exists else { return "" }
+    try store.verifyDirectory()
+    guard let data = try store.readFile(store.configFileName) else { return "" }
+    return try networksListing(String(decoding: data, as: UTF8.self))
+}
+
+private struct ServiceName: Codable, Equatable {
+    let id: String
+    let name: String
+}
+
+/// The cached service list as JSON [{"id","name"}]: names only, no results and no token. Read-only.
+public func serviceNamesJSON(store: SecureStore) throws -> String {
+    guard store.exists else { return "[]" }
+    try store.verifyDirectory()
+    let rows = try store.loadServices().map { ServiceName(id: $0.id, name: $0.name) }
+    return String(decoding: try JSONEncoder().encode(rows), as: UTF8.self)
+}
+
 /// True when a line is the probe_networks key itself (not a comment, not a longer key name).
 private func isProbeNetworksLine(_ line: String) -> Bool {
     let trimmed = line.drop { $0 == " " || $0 == "\t" }

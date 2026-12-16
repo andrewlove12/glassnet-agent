@@ -64,6 +64,23 @@ pub fn render_with_networks(text: &str, nets: &[String]) -> Result<String, Strin
     Ok(out)
 }
 
+/// The text `networks` prints, from the config text alone. One CIDR per line, nothing else: no token, no agent id.
+/// - key absent: empty output (this computer's own subnet is used)
+/// - key present but empty: "none"
+/// - otherwise: each entry, checked with the agent's own rules, in canonical form
+pub fn networks_listing(config_text: &str) -> Result<String, String> {
+    let cfg: Config = toml::from_str(config_text).map_err(|e| format!("config.toml is not valid: {e}"))?;
+    let raw: toml::Table = toml::from_str(config_text).map_err(|e| format!("config.toml is not valid: {e}"))?;
+    if !raw.contains_key("probe_networks") {
+        return Ok(String::new());
+    }
+    if cfg.probe_networks.is_empty() {
+        return Ok("none\n".into());
+    }
+    let nets = lanaddr::parse_networks(&cfg.probe_networks, cfg.allow_link_local).map_err(|e| format!("config: {e}"))?;
+    Ok(nets.iter().map(|n| format!("{n}\n")).collect())
+}
+
 /// Adds `entry` to probe_networks in the config at `path` and returns the list now in effect. An entry already in
 /// the list is not duplicated. Existing entries are checked too, so a broken list is never saved over.
 /// Fails when the file is missing: the agent must be paired first.
@@ -197,6 +214,43 @@ mod tests {
         assert!(allow_network(&path, "192.168.0.0/15").is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), text, "file untouched");
         let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn public_single_addresses_are_refused_with_the_agent_error() {
+        for entry in ["8.8.8.8/32", "1.1.1.0/24", "8.8.8.8"] {
+            let e = validate_entry(entry).unwrap_err();
+            assert!(e.contains("is not a home-network range") || e.contains("must look like"), "{entry}: {e}");
+        }
+        let e = validate_entry("8.8.8.8/32").unwrap_err();
+        assert!(e.contains("is not a home-network range"), "{e}");
+        let e = validate_entry("1.1.1.0/24").unwrap_err();
+        assert!(e.contains("is not a home-network range"), "{e}");
+    }
+
+    #[test]
+    fn networks_listing_absent_empty_and_list() {
+        // Key absent: nothing printed (this computer's own subnet).
+        assert_eq!(networks_listing(&base_text()).unwrap(), "");
+        // Key present and empty (the user cleared the list): "none".
+        let cleared = format!("{}probe_networks = []\n", base_text());
+        assert_eq!(networks_listing(&cleared).unwrap(), "none\n");
+        // Entries are printed canonical, one per line.
+        let some = format!("{}probe_networks = [\"192.168.1.7/24\", \"10.20.0.0/16\"]\n", base_text());
+        assert_eq!(networks_listing(&some).unwrap(), "192.168.1.0/24\n10.20.0.0/16\n");
+        // A public entry in the file is reported with the agent's error, not printed.
+        let bad = format!("{}probe_networks = [\"8.8.8.0/24\"]\n", base_text());
+        assert!(networks_listing(&bad).unwrap_err().contains("is not a home-network range"));
+    }
+
+    #[test]
+    fn networks_output_never_contains_the_token_or_agent_id() {
+        let text = format!("{}probe_networks = [\"192.168.1.0/24\"]\n", base_text());
+        let out = networks_listing(&text).unwrap();
+        assert!(!out.contains(TOKEN));
+        assert!(!out.contains("ab12cd34ef56ab12cd34ef56ab12cd34"));
+        assert!(!out.contains("secret-token"));
+        assert_eq!(out, "192.168.1.0/24\n");
     }
 
     #[test]

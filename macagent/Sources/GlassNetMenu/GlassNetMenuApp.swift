@@ -48,8 +48,6 @@ enum PreviewWindow {
 struct MenuPanel: View {
     @ObservedObject var model: AgentModel
     var width: CGFloat = 320
-    // The preview opens the subnet card so it shows in the screenshot.
-    @State private var showingSubnet = AgentModel.previewMode
     @State private var subnetText = ""
     @State private var subnetError: String?
     @State private var confirmUninstall = false
@@ -80,7 +78,8 @@ struct MenuPanel: View {
                     }
                 }
             }
-            if showingSubnet { subnetCard }
+            if model.detailsLoaded { subnetsCard }
+            subnetCard
             actions
             if let message = model.message {
                 Text(message)
@@ -93,11 +92,11 @@ struct MenuPanel: View {
         .frame(width: width)
         .background(Theme.base)
         .task { await model.refresh() }
-        .confirmationDialog("Remove the GlassNet agent service?", isPresented: $confirmUninstall) {
-            Button("Remove service", role: .destructive) { Task { await model.uninstall() } }
+        .confirmationDialog("Uninstall GlassNet Agent?", isPresented: $confirmUninstall, titleVisibility: .visible) {
+            Button("Uninstall", role: .destructive) { Task { await model.uninstall() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Your config and token are kept.")
+            Text("The service is removed. Your config and token are kept.")
         }
     }
 
@@ -124,7 +123,7 @@ struct MenuPanel: View {
 
     private func serviceLine(_ row: ServiceRow) -> some View {
         HStack {
-            Text(row.id).font(.callout)
+            Text(row.name).font(.callout)
             Spacer()
             if row.ok {
                 Text(row.latencyMs.map { String(format: "%.0f ms", $0) } ?? "up")
@@ -132,6 +131,27 @@ struct MenuPanel: View {
                     .foregroundStyle(Theme.good)
             } else {
                 Text("down").font(.caption.weight(.semibold)).foregroundStyle(Theme.bad)
+            }
+        }
+    }
+
+    /// "Allowed subnets": every probe_networks entry, one per line. Absent key: this computer's own subnet. Cleared: None.
+    private var subnetsCard: some View {
+        FrostedCard {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Allowed subnets").font(.subheadline.weight(.semibold))
+                switch model.subnets {
+                case .ownSubnet?:
+                    Text("This computer's own subnet").font(.caption).foregroundStyle(Theme.secondary)
+                case .cleared?:
+                    Text("None").font(.caption).foregroundStyle(Theme.secondary)
+                case .list(let nets)?:
+                    ForEach(nets, id: \.self) { net in
+                        Text(net).font(.callout.monospaced())
+                    }
+                case nil:
+                    EmptyView()
+                }
             }
         }
     }
@@ -150,11 +170,10 @@ struct MenuPanel: View {
                     Text(subnetError).font(.caption).foregroundStyle(Theme.bad)
                 }
                 HStack {
-                    Button("Cancel") { showingSubnet = false; subnetError = nil }
                     Spacer()
                     Button("Allow", action: saveSubnet)
                         .keyboardShortcut(.defaultAction)
-                        .disabled(model.busy || subnetText.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(model.busy || !model.installed || subnetText.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
         }
@@ -162,20 +181,13 @@ struct MenuPanel: View {
 
     private var actions: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button("Allow a subnet…") {
-                subnetError = nil
-                showingSubnet.toggle()
-            }
-            .disabled(!model.installed)
             if model.installed {
-                Button("Remove service…") { confirmUninstall = true }
+                Button("Uninstall GlassNet Agent") { confirmUninstall = true }
                     .disabled(model.busy)
             } else {
                 Button("Install service") { Task { await model.install() } }
                     .disabled(model.busy)
             }
-            Button("Refresh") { Task { await model.refresh() } }
-                .disabled(model.busy)
             Divider()
             Button("Quit GlassNet Agent") { NSApplication.shared.terminate(nil) }
         }
@@ -197,7 +209,6 @@ struct MenuPanel: View {
         Task {
             if await model.allowSubnet(text) {
                 subnetText = ""
-                showingSubnet = false
             }
         }
     }

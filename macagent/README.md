@@ -138,19 +138,24 @@ scripts/build-menu-app.sh    builds "GlassNet Agent.app" (menu app + agent CLI i
 
 ## Menu-bar app
 
-`GlassNet Agent.app` shows the agent in the menu bar: running or stopped, the agent's name, the last check-in result and
-each service with up or down and its milliseconds. It can:
+`GlassNet Agent.app` shows the agent in the menu bar: running or stopped, the agent's name, the last check-in result, each
+service by name (from the cached `services.json`) with up or down and its milliseconds, and the **Allowed subnets**
+list. It can:
 
-- **Allow a subnet…**: validates the CIDR with the agent's own rules, then runs `allow-network` as root (administrator
-  prompt). It writes only `probe_networks`; the token line and file mode are unchanged, and the folder is not touched.
-- **Install service / Remove service…**: `install` runs the bundled copy (the installer checks its signature); `uninstall`
-  runs the installed copy and keeps the config.
-- **Load service results**: one administrator prompt for `status` and `export-status`. These files are root-only, so
-  nothing is read without that prompt.
+- **Allow a subnet**: validates the CIDR with the agent's own rules (`validateProbeEntry`: the same limits as
+  `agent/src/netedit.rs`), then runs `allow-network` as root (administrator prompt). A refused subnet shows the agent's
+  error and nothing is written. It writes only `probe_networks`; the token line and file mode are unchanged.
+- **Uninstall GlassNet Agent**: confirm, then the installed copy's `uninstall` as root (administrator prompt). The
+  service is removed; config and token are kept. (`install` runs the bundled copy when the agent is not installed.)
+- **Load service results**: one administrator prompt for `status`, `export-status`, `networks` and `service-names`.
+  These files are root-only, so nothing is read without that prompt.
 
 Root commands run only the installed, root-owned binary in `/Library/PrivilegedHelperTools`, never a file in the app
-bundle. The subnet and status commands also exist in the CLI: `glassnet-agent allow-network <CIDR> [--dry-run]` and
-`glassnet-agent export-status`.
+bundle. The CLI has the read-only commands too: `glassnet-agent allow-network <CIDR> [--dry-run]`,
+`glassnet-agent export-status`, `glassnet-agent networks` (one CIDR per line; empty = this machine's own subnet;
+`none` = the list was cleared) and `glassnet-agent service-names` (JSON `[{"id","name"}]`). None of them prints the token.
 
-Not in v1: pairing from the menu (use `pair` in Terminal), and service names (the agent stores ids; names live in the
-cloud). The bundle is unsigned until the release step signs and notarizes it.
+`-preview` shows demo data (two subnets, two named services) and runs nothing: Uninstall and Allow do not call the agent.
+
+Not in v1: pairing from the menu (use `pair` in Terminal). The bundle is unsigned until the release step signs and
+notarizes it.

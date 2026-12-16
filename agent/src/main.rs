@@ -5,6 +5,8 @@
 //!   glassnet-agent install            background service (systemd on Linux, Windows Service on Windows)
 //!   glassnet-agent uninstall          remove the service (--purge also deletes the config and token)
 //!   glassnet-agent status             pairing, last check-in and service results
+//!   glassnet-agent networks           subnets in probe_networks, one per line (read-only)
+//!   glassnet-agent service-names      cached service names as JSON, no results (read-only)
 //!   glassnet-agent test-services      probe services now (cached list, or ad-hoc flags) without the cloud
 
 #[macro_use]
@@ -111,6 +113,11 @@ enum Command {
         /// New file to create (must not exist), or "-" for stdout
         out: String,
     },
+    /// Print the subnets in probe_networks, one per line (nothing else). Empty output: the key is absent, so this
+    /// computer's own subnet is used. "none": the key is present and empty. Read-only; needs admin to read the config.
+    Networks,
+    /// Print the cached service names as JSON [{"id","name"}] (no results, no secret). Read-only; needs admin.
+    ServiceNames,
     /// Windows service entry point (used by the service manager; not for manual use).
     #[command(hide = true)]
     Service,
@@ -183,6 +190,8 @@ fn main() -> ExitCode {
         }
         Command::AllowNetwork { cidr, dry_run } => allow_network(&path, &dir, &cidr, dry_run),
         Command::ExportStatus { out } => export_status(&path, &dir, &out),
+        Command::Networks => networks(&path, &dir),
+        Command::ServiceNames => service_names(&path, &dir),
         Command::Service => service_entry(path),
     };
     match result {
@@ -349,6 +358,30 @@ fn allow_network(path: &Path, dir: &Path, cidr: &str, dry_run: bool) -> Result<(
     config::check_dir_for_run(dir)?;
     println!("probe_networks now: {}", nets.join(", "));
     println!("The service picks this up at its next check-in. It is not restarted.");
+    Ok(())
+}
+
+/// `networks`: prints the subnets in probe_networks, one per line, and nothing else (see netedit::networks_listing).
+fn networks(path: &Path, dir: &Path) -> Result<(), String> {
+    let cfg = Config::load(path)?;
+    if cfg.is_paired() {
+        config::check_dir_for_run(dir)?;
+    }
+    let text = fs::read_to_string(path).unwrap_or_default();
+    print!("{}", netedit::networks_listing(&text)?);
+    Ok(())
+}
+
+/// `service-names`: the cached service list as JSON [{"id","name"}]. No results and no token.
+fn service_names(path: &Path, dir: &Path) -> Result<(), String> {
+    if Config::load(path)?.is_paired() {
+        config::check_dir_for_run(dir)?;
+    }
+    let rows: Vec<serde_json::Value> = runloop::load_services(dir)
+        .iter()
+        .map(|s| serde_json::json!({ "id": s.id, "name": s.name }))
+        .collect();
+    println!("{}", serde_json::Value::Array(rows));
     Ok(())
 }
 

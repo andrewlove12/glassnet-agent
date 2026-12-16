@@ -6,7 +6,7 @@ version = "1.0.0"
 edition = "2021"
 publish = false
 license = "Apache-2.0"
-description = "GlassNet Agent tray helper for Windows: status, allow a subnet, restart, log, uninstall"
+description = "GlassNet Agent tray helper for Windows: panel with status, allowed subnets, allow a subnet, uninstall"
 readme = "README.md"
 
 [[bin]]

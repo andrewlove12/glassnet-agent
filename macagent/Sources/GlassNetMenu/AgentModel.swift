@@ -4,9 +4,25 @@ import SwiftUI
 
 struct ServiceRow: Identifiable, Equatable {
     let id: String
+    /// The name from services.json, joined by id. The raw id is shown only when no name is cached.
+    let name: String
     let ok: Bool
     let latencyMs: Double?
     let detail: String?
+}
+
+/// What probe_networks holds, as the panel shows it: the key is absent (this machine's own subnet), present and empty
+/// (the user cleared the list: "None"), or a list of entries, one per line.
+enum SubnetList: Equatable {
+    case ownSubnet
+    case cleared
+    case list([String])
+}
+
+/// One entry of `service-names` output: [{"id","name"}]. No results, no secret.
+private struct ServiceNameRow: Decodable {
+    let id: String
+    let name: String
 }
 
 /// What the menu shows. Reads that need no root (installed? running?) happen on refresh. The config and status files
@@ -19,6 +35,7 @@ final class AgentModel: ObservableObject {
     @Published var paired: Bool?
     @Published var lastResult: String?
     @Published var services: [ServiceRow] = []
+    @Published var subnets: SubnetList?
     @Published var detailsLoaded = false
     @Published var message: String?
     @Published var busy = false
@@ -34,9 +51,10 @@ final class AgentModel: ObservableObject {
         paired = true
         lastResult = "ok"
         services = [
-            ServiceRow(id: "Jellyfin", ok: true, latencyMs: 18, detail: nil),
-            ServiceRow(id: "Proxmox VE", ok: true, latencyMs: 6, detail: nil),
+            ServiceRow(id: "jellyfin", name: "Jellyfin", ok: true, latencyMs: 18, detail: nil),
+            ServiceRow(id: "proxmox", name: "Proxmox VE", ok: true, latencyMs: 6, detail: nil),
         ]
+        subnets = .list(["192.168.1.0/24", "10.0.20.0/24"])
         detailsLoaded = true
     }
 
@@ -46,15 +64,18 @@ final class AgentModel: ObservableObject {
         running = await daemonRunning()
     }
 
-    /// One admin prompt: `status` (name, pairing, last result) and `export-status` (service results, no secret).
+    /// One admin prompt, four read-only agent commands: `status` (name, pairing, last result), `export-status` (service
+    /// results), `networks` (allowed subnets) and `service-names` (names). None prints the token.
     func loadDetails() async {
         guard installed else {
             message = "Install the agent first."
             return
         }
         await perform("Loading details…") {
-            let cmd = shellQuote(AgentPaths.installedBinary) + " status; echo ---; "
-                + shellQuote(AgentPaths.installedBinary) + " export-status"
+            let bin = shellQuote(AgentPaths.installedBinary)
+            // Each section ends with "\n---\n" (a blank echo, then the marker), so an empty section still splits cleanly.
+            let sep = "echo ''; echo ---; "
+            let cmd = bin + " status; " + sep + bin + " export-status; " + sep + bin + " networks; " + sep + bin + " service-names"
             let text = try await runAsAdmin(cmd)
             let parts = text.components(separatedBy: "\n---\n")
             let statusText = parts.first ?? ""
@@ -63,17 +84,36 @@ final class AgentModel: ObservableObject {
             self.lastResult = statusText.split(separator: "\n")
                 .first { $0.hasPrefix("Last result:") }
                 .map { $0.replacingOccurrences(of: "Last result:", with: "").trimmingCharacters(in: .whitespaces) }
+            let names = parts.count > 3 ? Self.serviceNames(in: parts[3]) : [:]
             if parts.count > 1, let data = parts[1].trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
                let status = try? JSONDecoder().decode(StatusFile.self, from: data) {
                 self.services = status.services.map {
-                    ServiceRow(id: $0.id, ok: $0.ok, latencyMs: $0.latencyMs, detail: $0.detail)
+                    ServiceRow(id: $0.id, name: names[$0.id] ?? $0.id, ok: $0.ok, latencyMs: $0.latencyMs, detail: $0.detail)
                 }
             } else {
                 self.services = []
             }
+            self.subnets = parts.count > 2 ? Self.subnetList(in: parts[2]) : .ownSubnet
             self.detailsLoaded = true
             self.message = "Updated just now."
         }
+    }
+
+    /// The `networks` output: nothing means this machine's own subnet, "none" means the list was cleared.
+    static func subnetList(in output: String) -> SubnetList {
+        let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        if lines.isEmpty { return .ownSubnet }
+        if lines == ["none"] { return .cleared }
+        return .list(lines)
+    }
+
+    /// The `service-names` output as id -> name. A row without a name is left out.
+    static func serviceNames(in output: String) -> [String: String] {
+        guard let data = output.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
+              let rows = try? JSONDecoder().decode([ServiceNameRow].self, from: data) else { return [:] }
+        return Dictionary(rows.filter { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }
+            .map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
     }
 
     func allowSubnet(_ text: String) async -> Bool {
@@ -81,7 +121,7 @@ final class AgentModel: ObservableObject {
         do {
             canonical = try validateProbeEntry(text)
         } catch {
-            // The agent's own error text (not a private range, too broad, and so on).
+            // The agent's own error text (not a home-network range, too broad, and so on). Nothing is written.
             message = "\(error)"
             return false
         }
@@ -91,7 +131,12 @@ final class AgentModel: ObservableObject {
         }
         return await perform("Saving subnet…") {
             let cmd = shellQuote(AgentPaths.installedBinary) + " allow-network " + shellQuote(canonical)
-            _ = try await runAsAdmin(cmd)
+            let out = try await runAsAdmin(cmd)
+            if let line = out.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix("probe_networks now:") }) {
+                let list = line.dropFirst("probe_networks now:".count).split(separator: ",")
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                self.subnets = .list(list)
+            }
             self.message = "Allowed \(canonical). The service picks it up at its next check-in."
         }
     }
@@ -114,6 +159,7 @@ final class AgentModel: ObservableObject {
             _ = try await runAsAdmin(shellQuote(AgentPaths.installedBinary) + " uninstall")
             await self.refresh()
             self.services = []
+            self.subnets = nil
             self.detailsLoaded = false
             self.message = "Removed. Config and token are kept."
         }
