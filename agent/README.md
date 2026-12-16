@@ -129,6 +129,62 @@ A compromised cloud can't make the agent probe anything you haven't allowed here
 
 Run `glassnet-agent status` (or look in the log) to see what it actually probes.
 
+### Allow another subnet after you install
+
+`probe_networks` lists the subnets the agent may probe. If a service is on a subnet that isn't listed (for example another VLAN), add that subnet. Each entry must be a private range no broader than a /16 (IPv4) or /48 (IPv6). Once you set `probe_networks`, the default is replaced, so list every subnet you want probed, including the one the agent is on:
+
+```toml
+probe_networks = ["192.168.1.0/24", "10.0.20.0/24"]   # use your own subnets
+```
+
+- **If the agent is already running, you don't need to restart it.** It re-reads `config.toml` at every check-in, so the change applies at the next check-in.
+- **A service on a subnet that isn't listed shows Down** until you add that subnet. The agent refuses those probes locally, and the reason ("outside probe_networks") is in `status` and the log. That is the allow-list working, not a probe bug.
+
+**Windows**
+
+1. Open Notepad as Administrator: click Start, type `notepad`, then choose **Run as administrator**. In Notepad, choose **File > Open**, set the file type to **All Files**, and open `C:\ProgramData\GlassNet\Agent\config.toml`.
+2. Add the `probe_networks` line, save, and close Notepad.
+3. If the service is stopped, start it from an Administrator prompt:
+   ```powershell
+   sc.exe start GlassNetAgent
+   ```
+
+Don't open `C:\ProgramData\GlassNet` in Explorer and click **Continue** on a permission prompt. That gives your Windows user Full control of the folder, and the next service start fails with "unexpected access" and exit code 1. Don't run `uninstall --purge` to fix that: it deletes the config and token, and you would have to pair again.
+
+If you already did that, run these from an Administrator prompt, replacing `<your-user>` with your Windows account name:
+
+```powershell
+icacls "C:\ProgramData\GlassNet" /remove "<your-user>"
+icacls "C:\ProgramData\GlassNet\Agent" /remove "<your-user>"
+sc.exe start GlassNetAgent
+```
+
+Check the result with `.\glassnet-agent.exe status` in the folder with the downloaded file, from an Administrator prompt.
+
+**macOS**
+
+1. Edit the config as root:
+   ```sh
+   sudo nano "/Library/Application Support/GlassNet Agent/config.toml"
+   ```
+2. If the daemon is running, the next check-in reads the change. If you stopped it, start it again:
+   ```sh
+   sudo launchctl kickstart -k system/com.glasssec.glassnet-agent
+   ```
+3. Check: `sudo /Library/PrivilegedHelperTools/com.glasssec.glassnet-agent status`
+
+**Linux**
+
+1. Edit the config as root:
+   ```sh
+   sudo nano /etc/glassnet-agent/config.toml
+   ```
+2. If the service is running, the next check-in reads the change. If it's stopped, start it:
+   ```sh
+   sudo systemctl start glassnet-agent
+   ```
+3. Check: `glassnet-agent status`, or `journalctl -u glassnet-agent -f` for the live log.
+
 ## Services and presets
 
 A service is one thing to check, on a home-network address. Presets fill in the port, scheme, path and keyword:
