@@ -1,0 +1,135 @@
+# GlassNet Agent for macOS
+
+The macOS build of the GlassNet Agent. It does the same job as the Windows and Linux agents in `agent/`, speaks the
+same wire protocol, and enforces the same local rules: see [`agent/DESIGN.md`](../agent/DESIGN.md), section
+"macOS agent", for the contract and the differences.
+
+- Swift package, macOS 14 or later, no third-party dependencies.
+- Executable: `glassnet-agent`. Installs as a LaunchDaemon (`com.glasssec.glassnet-agent`).
+- Logs: the unified log (`subsystem == "com.glasssec.glassnet-agent"`), plus `agent.log` in the managed folder.
+
+## Use
+
+The first time, run the downloaded binary from the folder you downloaded it to. It isn't installed yet:
+
+```sh
+sudo ./glassnet-agent pair ABCD2345            # code from the GlassNet app, valid 10 minutes
+sudo ./glassnet-agent install                  # copies, checks the signature of the copy, starts now and at every boot
+```
+
+`install` copies the binary to the root-only folder, checks the code signature of that copy (team LN378HK5HF, hardened
+runtime), and only then loads the service. If the check fails, the copy is deleted and nothing is loaded.
+
+After that, always use the installed path with sudo. Every command below is written that way:
+
+```sh
+sudo /Library/PrivilegedHelperTools/com.glasssec.glassnet-agent pair ABCD2345    # pair again, with a new code
+sudo /Library/PrivilegedHelperTools/com.glasssec.glassnet-agent status
+sudo /Library/PrivilegedHelperTools/com.glasssec.glassnet-agent test-services    # probe the cached service list now
+sudo /Library/PrivilegedHelperTools/com.glasssec.glassnet-agent uninstall [--purge]   # --purge also deletes the config and token
+```
+
+`pair`, `install`, `uninstall`, `run`, `status` and `test-services` need root, because the config is root-only.
+`--config <path>` keeps the config in a folder you own (for testing); it can't be used with `install`, and under sudo
+only the system config path is accepted.
+
+`install` copies the program you run it from, so run it from a copy you trust (the signed, notarized download; see
+Release below).
+
+Debug builds only: `install --allow-unsigned-dev` skips the signature check, for a local dev build. Release builds
+don't have this option; they reject it as an unknown option.
+
+### Where things live
+
+| Path | Contents | Owner, mode |
+|---|---|---|
+| `/Library/Application Support/GlassNet Agent/` | the folder | root:wheel, 0700 |
+| `.../config.toml` | server, agent id, token, name, local settings | root:wheel, 0600 |
+| `.../services.json` | the service list from the last check-in | root:wheel, 0600 |
+| `.../status.json` | last check-in and probe results (no secret) | root:wheel, 0600 |
+| `.../agent.log` | local log, rotated at 5 MB | root:wheel, 0600 |
+| `/Library/LaunchDaemons/com.glasssec.glassnet-agent.plist` | the LaunchDaemon | root:wheel, 0644 |
+| `/Library/PrivilegedHelperTools/` | the folder for the binary | root:wheel, 0755 |
+| `/Library/PrivilegedHelperTools/com.glasssec.glassnet-agent` | the binary the daemon runs (copied by `install`) | root:wheel, 0755 |
+| `/usr/local/bin/glassnet-agent` | optional link to the binary, for interactive use (the daemon never uses it). Made only when `/usr/local/bin` is root-only; otherwise `install` prints "Skipped /usr/local/bin link: folder isn't root-only" and makes no link | symlink |
+
+The agent refuses to run (or read the config) when the folder or a file is a symlink, is owned by someone else, or has
+a different mode. The check runs on every read. `install` also checks every folder from `/` down to the binary, the
+plist and the config folder: each must be root-owned, not a symlink, and not writable by group or others. Otherwise
+it stops before writing or loading anything. `uninstall` deletes the binary at that path, and the link only if it is a
+symlink to that binary.
+
+### Local settings (config.toml)
+
+Set by hand; `pair` keeps them. The cloud cannot change them.
+
+```toml
+probe_networks = ["10.10.0.0/24"]   # default: this Mac's own subnets, narrowed to /24 (IPv4) or /64 (IPv6)
+allow_link_local = false            # true allows 169.254/16 and fe80::/10. Metadata is refused regardless.
+allow_custom_http = false           # true allows custom HTTP paths and keywords sent by the cloud
+```
+
+Edit with `sudo` and keep the mode at 0600.
+
+## Self-built binaries
+
+A binary you build yourself is ad hoc signed, not signed by team LN378HK5HF. The root LaunchDaemon installer
+(`sudo glassnet-agent install`) refuses it in Release builds and deletes the copy. There is no option to trust another
+team. Two ways to run your own build:
+
+- Run it as your own user, with the config in a folder you own (mode 0700): `--config <path>`, no sudo, no daemon.
+  The agent runs only while the terminal session runs.
+- `swift build` (debug) and `sudo .build/debug/glassnet-agent install --allow-unsigned-dev`. Debug builds only, for
+  development on a machine you control. This installs a root daemon running an unsigned binary.
+
+The full commands are in the top-level [README](../README.md#macos).
+
+## Build and test
+
+```sh
+swift build -c release
+swift test                          # unit tests; the probe tests use loopback sockets
+```
+
+
+## Release (signed, notarized)
+
+`scripts/release.sh` builds a universal binary, signs it, notarizes it and zips it. It does nothing until you give it
+the identities below.
+
+1. **Certificate (account holder):** create a **Developer ID Application** certificate in the Apple Developer portal
+   (Certificates, IDs & Profiles › Certificates › +). Its identity looks like
+   `Developer ID Application: Name (TEAMID)`.
+2. **Notary profile (on the Mac, once):**
+   ```sh
+   xcrun notarytool store-credentials glassnet-notary --apple-id <apple id> --team-id <TEAMID>
+   ```
+   Enter the app-specific password when asked. Never put it in chat or in a file.
+3. **Run:**
+   ```sh
+   cd macagent
+   GLASSNET_SIGN_IDENTITY="Developer ID Application: Name (TEAMID)" \
+   GLASSNET_NOTARY_PROFILE=glassnet-notary \
+   scripts/release.sh
+   ```
+   The output is `dist/glassnet-agent-<version>-macos-universal.zip` and a `.sha256` next to it.
+4. **Check** (on the extracted binary). The signature must name the GlassNet team, LN378HK5HF:
+   ```sh
+   codesign --verify --strict --verbose=2 glassnet-agent
+   codesign -dv --verbose=4 glassnet-agent 2>&1 | grep TeamIdentifier    # TeamIdentifier=LN378HK5HF
+   spctl -a -vvv -t install glassnet-agent
+   shasum -a 256 -c glassnet-agent-<version>-macos-universal.zip.sha256   # next to the zip
+   ```
+   A bare command-line binary can't be stapled, so Gatekeeper checks the notarization ticket online. Expect
+   `accepted` from `spctl`; if `-t install` reports anything else on a bare binary, run `spctl -a -vvv -t exec` and
+   record both results before publishing.
+
+## Layout
+
+```
+Package.swift
+Sources/GlassNetAgentCore/   the agent (library): config, LAN rules, probes, cloud client, run loop, install
+Sources/glassnet-agent/      the executable (main.swift only)
+Tests/GlassNetAgentCoreTests/
+scripts/release.sh           universal build, Developer ID signing, notarization, zip
+```

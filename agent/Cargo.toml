@@ -1,0 +1,39 @@
+[workspace]
+resolver = "2"
+members = ["."]
+
+[package]
+name = "glassnet-agent"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.75"
+description = "GlassNet Agent: reports home internet and LAN service status to GlassNet Cloud"
+license = "Apache-2.0"
+publish = false
+readme = "README.md"
+
+[[bin]]
+name = "glassnet-agent"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+ctrlc = "3"
+# rustls only (no OpenSSL): static-friendly Linux builds. Native roots so a home CA installed in the OS store is trusted.
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
+if-addrs = "0.16.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-service = "0.7"
+# Sets and reads the protected folder/program DACLs (win_acl.rs), and limits DLL search to System32. Same major version as windows-service uses.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

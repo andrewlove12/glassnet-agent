@@ -1,0 +1,15 @@
+# Rust
+target/
+
+# Swift / SwiftPM
+.build/
+.swiftpm/
+DerivedData/
+*.xcodeproj
+
+# Release output
+dist/
+*.sha256
+
+# macOS
+.DS_Store

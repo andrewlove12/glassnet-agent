@@ -1,0 +1,217 @@
+name: GlassNet Agent
+
+on:
+  push:
+    branches: [main]
+    tags: ["agent-v*"]
+  pull_request:
+    paths: ["agent/**", "macagent/**", ".github/workflows/agent.yml"]
+  workflow_dispatch:
+
+# Least privilege by default. Each job below widens only what it needs.
+# No job uses a repository secret. The only credentials are the automatic GITHUB_TOKEN and, in the
+# release job, the OIDC token that GitHub uses to issue build-provenance attestations.
+permissions: {}
+
+# Every action is pinned by full commit SHA; the comment gives the tag it was resolved from.
+# To update, resolve the new tag to a commit (dereference annotated tags) and edit the SHA and comment together.
+#
+# Reproducibility: the Rust toolchain is pinned (rust-toolchain.toml and the `toolchain:` inputs below must match),
+# runners are pinned to an image version, and the build job builds every Rust target twice in clean directories and
+# fails if the SHA-256 values differ.
+#
+# macOS: the release build is signed with a Developer ID certificate and notarized LOCALLY (macagent/scripts/release.sh).
+# The Developer ID key and the notary credentials never go to CI, so this workflow only builds and tests macOS.
+defaults:
+  run:
+    working-directory: agent
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.0 # must match rust-toolchain.toml
+      # No cache on release tag builds: a tag build must not restore or save cache entries.
+      - name: Cache
+        if: ${{ !startsWith(github.ref, 'refs/tags/agent-v') }}
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: agent
+      - run: cargo test --locked
+
+  macos:
+    name: build and test macOS agent
+    runs-on: macos-15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: macagent
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: swift --version
+      - run: swift build -c release
+      - run: swift test
+
+  build:
+    name: build ${{ matrix.asset }}
+    needs: test
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            asset: glassnet-agent-windows-x64.exe
+            built: glassnet-agent.exe
+            # /Brepro: the PE timestamp becomes a hash of the content instead of the build time.
+            # +crt-static: the C runtime is linked in, so the exe needs no VCRUNTIME140.dll. RUSTFLAGS (set below)
+            # overrides agent/.cargo/config.toml, which sets the same flag for a plain local build.
+            extra_rustflags: "-C target-feature=+crt-static -C link-arg=/Brepro"
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            asset: glassnet-agent-linux-x64
+            built: glassnet-agent
+            extra_rustflags: ""
+          # Raspberry Pi 3/4/5 (64-bit OS). Cross-compiled on x64 so it doesn't need an arm runner.
+          - runner: ubuntu-24.04
+            target: aarch64-unknown-linux-gnu
+            asset: glassnet-agent-linux-arm64
+            built: glassnet-agent
+            cross: true
+            extra_rustflags: ""
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.0 # must match rust-toolchain.toml
+          targets: ${{ matrix.target }}
+      - name: Cross C toolchain (ring, arm64)
+        if: matrix.cross
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+          echo "CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
+      # Build twice, each in a new directory with its own target dir, then compare. The two directories differ, so
+      # --remap-path-prefix also has to hide the source location for the hashes to match.
+      - name: Build twice in clean directories and compare
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          ASSET: ${{ matrix.asset }}
+          BUILT: ${{ matrix.built }}
+          EXTRA_RUSTFLAGS: ${{ matrix.extra_rustflags }}
+        run: |
+          set -euo pipefail
+          # Windows: cargo and rustc need native paths (C:\..., not /c/... or /tmp). Linux has no cygpath: use the path as is.
+          native() { cygpath -w "$1" 2>/dev/null || printf '%s' "$1"; }
+          cargo_home="$(native "${CARGO_HOME:-$HOME/.cargo}")"
+          sysroot="$(native "$(rustc --print sysroot)")"
+          build_in() {
+            local dir="$1"
+            rm -rf "$dir"
+            mkdir -p "$dir"
+            cp -a "$GITHUB_WORKSPACE/agent/." "$dir/"
+            local ndir
+            ndir="$(native "$dir")"
+            (
+              cd "$dir"
+              # The remapped prefixes are the source directory, the rustup sysroot (std sources) and the cargo home.
+              # These are the absolute paths that showed up in the binary in local tests.
+              RUSTFLAGS="--remap-path-prefix=$ndir=/src --remap-path-prefix=$sysroot=/rust-sysroot --remap-path-prefix=$cargo_home=/cargo $EXTRA_RUSTFLAGS" \
+                CARGO_TARGET_DIR="$ndir/target" \
+                cargo build --release --locked --target "$TARGET"
+            )
+            cp "$dir/target/$TARGET/release/$BUILT" "$dir.bin"
+          }
+          build_in "$RUNNER_TEMP/repro-a"
+          build_in "$RUNNER_TEMP/repro-b"
+          a=$(sha256sum "$RUNNER_TEMP/repro-a.bin" | cut -d' ' -f1)
+          b=$(sha256sum "$RUNNER_TEMP/repro-b.bin" | cut -d' ' -f1)
+          echo "$ASSET build 1 sha256: $a"
+          echo "$ASSET build 2 sha256: $b"
+          if [ "$a" != "$b" ]; then
+            echo "::error::$ASSET is not reproducible: the two builds differ" >&2
+            exit 1
+          fi
+          echo "$ASSET sha256=$a (reproducible)" >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$GITHUB_WORKSPACE/agent"
+          cp "$RUNNER_TEMP/repro-a.bin" "$GITHUB_WORKSPACE/agent/$ASSET"
+      - name: Hash
+        shell: bash
+        run: |
+          sha256sum "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ matrix.asset }}
+          path: |
+            agent/${{ matrix.asset }}
+            agent/${{ matrix.asset }}.sha256
+          if-no-files-found: error
+
+  release:
+    name: publish release
+    needs: build
+    # Releases only from a push of an agent-v* tag. workflow_dispatch can never publish.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/agent-v')
+    runs-on: ubuntu-24.04
+    # Only this job writes the release and requests the build-provenance attestation (OIDC).
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    # This job runs from the repository root, not agent/.
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Collect assets
+        run: |
+          cd dist
+          ls -la
+          cat ./*.sha256 > SHA256SUMS
+          rm -f ./*.sha256
+      # TODO(authenticode): sign dist/glassnet-agent-windows-x64.exe with an Authenticode certificate
+      # (signtool or Azure Trusted Signing) before the attestation below. Needs a signing identity and secrets,
+      # which would be the first secrets this workflow uses.
+      # Signed build provenance: verify with `gh attestation verify <file> --repo andrewlove12/glassnet-agent`.
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: |
+            dist/glassnet-agent-windows-x64.exe
+            dist/glassnet-agent-linux-x64
+            dist/glassnet-agent-linux-arm64
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#agent-v}"
+          gh release create "$tag" dist/* \
+            --title "GlassNet Agent ${version}" \
+            --notes "Binaries for Windows x64, Linux x64 and Linux arm64 (Raspberry Pi). Verify with SHA256SUMS and gh attestation verify. See agent/README.md for install steps." \
+            --verify-tag

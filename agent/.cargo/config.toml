@@ -1,0 +1,5 @@
+# Windows MSVC: link the C runtime statically, so glassnet-agent.exe needs no VCRUNTIME140.dll or api-ms-win-crt DLLs.
+# Cargo ignores this section when the RUSTFLAGS environment variable is set. CI sets RUSTFLAGS for its reproducible
+# Windows build, so the staging workflow repeats "-C target-feature=+crt-static" there.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
