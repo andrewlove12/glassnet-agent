@@ -9,6 +9,10 @@ public enum CLICommand: Equatable, Sendable {
     case install(allowUnsignedDev: Bool)
     case uninstall(purge: Bool)
     case status
+    /// Adds a subnet to probe_networks. dryRun only validates (no root needed).
+    case allowNetwork(cidr: String, dryRun: Bool)
+    /// Prints status.json (service results, no secret) to stdout.
+    case exportStatus
     /// nil tests the cached service list; otherwise one ad-hoc service from flags.
     case testServices(adhoc: ServiceConfig?)
 }
@@ -21,7 +25,7 @@ public struct ParsedArguments: Equatable, Sendable {
 
 private let valueOptions: Set<String> = ["--config", "--name", "--server", "--preset", "--target", "--kind", "--port",
                                          "--scheme", "--path", "--expect", "--keyword"]
-private let flagOptions: Set<String> = ["--purge", "--insecure", "--help", "-h", "--version"]
+private let flagOptions: Set<String> = ["--purge", "--insecure", "--help", "-h", "--version", "--dry-run"]
 
 #if DEBUG
 /// Debug builds only. Not compiled into release builds: there an unknown option is an error.
@@ -38,6 +42,8 @@ private let allowedOptions: [String: Set<String>] = [
     "install": installOptions,
     "uninstall": ["--config", "--purge"],
     "status": ["--config"],
+    "allow-network": ["--config", "--dry-run"],
+    "export-status": ["--config"],
     "test-services": ["--config", "--preset", "--target", "--kind", "--port", "--scheme", "--path", "--expect",
                       "--keyword", "--insecure"],
 ]
@@ -101,6 +107,10 @@ public func parseArguments(_ args: [String]) throws -> ParsedArguments {
         #endif
     case "uninstall": command = .uninstall(purge: flags.contains("--purge"))
     case "status": command = .status
+    case "allow-network":
+        guard positional.count == 2 else { throw AgentError("usage: glassnet-agent allow-network <CIDR> [--dry-run]") }
+        command = .allowNetwork(cidr: positional[1], dryRun: flags.contains("--dry-run"))
+    case "export-status": command = .exportStatus
     default:
         command = .testServices(adhoc: try adhocService(values: values, flags: flags))
     }
@@ -144,6 +154,8 @@ Usage: glassnet-agent [--config PATH] <command>
   install                                    install the LaunchDaemon (starts at boot); needs sudo
 \(debugUsageLine)  uninstall [--purge]                        remove the LaunchDaemon; --purge also deletes config and token; needs sudo
   status                                     pairing, last check-in and service results
+  allow-network <CIDR> [--dry-run]           add a home subnet to probe_networks; needs sudo (dry-run does not)
+  export-status                              print status.json (service results, no secret); needs sudo
   test-services [--preset P | --kind K] [--target T] [--port N] [--scheme S] [--path P] [--expect E] [--keyword W] [--insecure]
                                              probe the cached services, or one ad-hoc service
   --version, --help
@@ -210,6 +222,22 @@ public func runCLI(_ arguments: [String]) async -> Int32 {
         case .status:
             if store.isSystem && !isRoot { throw AgentError("status needs root to read the config: run it with sudo") }
             out(try statusText(store: store))
+        case .allowNetwork(let cidr, let dryRun):
+            if dryRun {
+                out(try validateProbeEntry(cidr))
+                return 0
+            }
+            if store.isSystem && !isRoot { throw AgentError("allow-network needs root: run it with sudo") }
+            let nets = try allowNetwork(store: store, entry: cidr)
+            out("probe_networks now: \(nets.joined(separator: ", "))")
+            out("The service picks this up at its next check-in. It is not restarted.")
+        case .exportStatus:
+            if store.isSystem && !isRoot { throw AgentError("export-status needs root to read the status: run it with sudo") }
+            try store.verifyDirectory()
+            guard let data = try store.readFile(SecureStore.statusFile) else {
+                throw AgentError("no status.json yet: the agent has not checked in")
+            }
+            FileHandle.standardOutput.write(data)
         case .testServices(let adhoc):
             if store.isSystem && !isRoot && adhoc == nil {
                 throw AgentError("test-services needs root to read the cached services: run it with sudo")

@@ -132,4 +132,25 @@ Sources/GlassNetAgentCore/   the agent (library): config, LAN rules, probes, clo
 Sources/glassnet-agent/      the executable (main.swift only)
 Tests/GlassNetAgentCoreTests/
 scripts/release.sh           universal build, Developer ID signing, notarization, zip
+Sources/GlassNetMenu/        the menu-bar app (SwiftUI MenuBarExtra, LSUIElement: no Dock icon)
+scripts/build-menu-app.sh    builds "GlassNet Agent.app" (menu app + agent CLI in Contents/Resources), unsigned
 ```
+
+## Menu-bar app
+
+`GlassNet Agent.app` shows the agent in the menu bar: running or stopped, the agent's name, the last check-in result and
+each service with up or down and its milliseconds. It can:
+
+- **Allow a subnet…**: validates the CIDR with the agent's own rules, then runs `allow-network` as root (administrator
+  prompt). It writes only `probe_networks`; the token line and file mode are unchanged, and the folder is not touched.
+- **Install service / Remove service…**: `install` runs the bundled copy (the installer checks its signature); `uninstall`
+  runs the installed copy and keeps the config.
+- **Load service results**: one administrator prompt for `status` and `export-status`. These files are root-only, so
+  nothing is read without that prompt.
+
+Root commands run only the installed, root-owned binary in `/Library/PrivilegedHelperTools`, never a file in the app
+bundle. The subnet and status commands also exist in the CLI: `glassnet-agent allow-network <CIDR> [--dry-run]` and
+`glassnet-agent export-status`.
+
+Not in v1: pairing from the menu (use `pair` in Terminal), and service names (the agent stores ids; names live in the
+cloud). The bundle is unsigned until the release step signs and notarizes it.

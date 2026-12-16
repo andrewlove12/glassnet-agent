@@ -15,6 +15,7 @@ mod config;
 #[cfg(any(target_os = "linux", test))]
 mod install;
 mod lanaddr;
+mod netedit;
 mod presets;
 mod probe;
 mod runloop;
@@ -27,6 +28,7 @@ mod win_service;
 use clap::{Parser, Subcommand};
 use config::Config;
 use service::{ExpectValue, ProbeResult, ServiceConfig};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -96,6 +98,19 @@ enum Command {
         #[arg(long)]
         insecure: bool,
     },
+    /// Allow one more home-network subnet to be probed (adds it to probe_networks). Needs admin on Windows.
+    AllowNetwork {
+        /// CIDR, e.g. 192.168.20.0/24 (no broader than /16, or /48 for IPv6)
+        cidr: String,
+        /// Check the subnet and print it, without writing anything (no admin needed)
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Copy the latest service results (status.json, no secret) to a new file, or to stdout with "-".
+    ExportStatus {
+        /// New file to create (must not exist), or "-" for stdout
+        out: String,
+    },
     /// Windows service entry point (used by the service manager; not for manual use).
     #[command(hide = true)]
     Service,
@@ -121,6 +136,8 @@ fn main() -> ExitCode {
     // Uninstall is exempt so a broken install can still be removed.
     let guard = match &cli.command {
         Command::Uninstall { .. } | Command::Service => Ok(()),
+        // A dry run reads nothing, so it must work for an ordinary user (the tray calls it before the UAC prompt).
+        Command::AllowNetwork { dry_run: true, .. } => Ok(()),
         _ => config::refuse_reparse_in_managed(&path),
     };
     if let Err(e) = guard {
@@ -164,6 +181,8 @@ fn main() -> ExitCode {
                 },
             );
         }
+        Command::AllowNetwork { cidr, dry_run } => allow_network(&path, &dir, &cidr, dry_run),
+        Command::ExportStatus { out } => export_status(&path, &dir, &out),
         Command::Service => service_entry(path),
     };
     match result {
@@ -314,6 +333,44 @@ fn status(path: &Path, dir: &Path) -> Result<(), String> {
         None => println!("No check-in yet."),
     }
     Ok(())
+}
+
+/// `allow-network`: validates the subnet, then adds it to probe_networks. The running service re-reads config.toml on
+/// its next check-in, so it is not restarted here.
+fn allow_network(path: &Path, dir: &Path, cidr: &str, dry_run: bool) -> Result<(), String> {
+    let canonical = netedit::validate_entry(cidr)?;
+    if dry_run {
+        println!("{canonical}");
+        return Ok(());
+    }
+    config::check_dir_for_run(dir)?;
+    let nets = netedit::allow_network(path, cidr)?;
+    // The folder must still meet the rules after the write (the write does not change them).
+    config::check_dir_for_run(dir)?;
+    println!("probe_networks now: {}", nets.join(", "));
+    println!("The service picks this up at its next check-in. It is not restarted.");
+    Ok(())
+}
+
+/// `export-status`: writes a copy of status.json (no token) to a new file or stdout.
+fn export_status(path: &Path, dir: &Path, out: &str) -> Result<(), String> {
+    if Config::load(path)?.is_paired() {
+        config::check_dir_for_run(dir)?;
+    }
+    let body = fs::read(dir.join("status.json")).map_err(|e| format!("no status.json yet: {e}"))?;
+    if out == "-" {
+        use std::io::Write;
+        std::io::stdout().write_all(&body).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    // create_new refuses an existing file or a symlink at the path, so nothing is overwritten.
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(out)
+        .map_err(|e| format!("cannot create {out}: {e}"))?;
+    use std::io::Write;
+    f.write_all(&body).map_err(|e| format!("cannot write {out}: {e}"))
 }
 
 struct TestArgs {
