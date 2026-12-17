@@ -147,7 +147,9 @@ final class AgentModel: ObservableObject {
             return
         }
         await perform("Installing…") {
-            _ = try await runAsAdmin(shellQuote(cli) + " install")
+            // Never runs the bundled file in place: rootInstallCommand copies it to a root-owned folder, checks that copy,
+            // and runs only the checked copy.
+            _ = try await runAsAdmin(rootInstallCommand(bundledCLI: cli))
             await self.refresh()
             self.message = "Installed. It starts now and at every boot."
         }

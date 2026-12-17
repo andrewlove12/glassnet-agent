@@ -35,4 +35,3 @@ fn main() {
         _ => tray::run(),
     }
 }
-

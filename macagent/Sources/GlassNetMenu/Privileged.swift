@@ -3,7 +3,7 @@ import GlassNetAgentCore
 
 /// Where the agent is installed and what the menu app may run as root. The privileged binary is the root-owned copy
 /// in PrivilegedHelperTools, never a file in the app bundle (a user-writable path that root would run is a hole).
-/// The only exception is `install`, which copies the bundled binary: the installer checks the signature of the copy.
+/// The one exception is `install`: it runs a root-owned copy of the bundled binary, checked first (rootInstallCommand).
 enum AgentPaths {
     static let label = "com.glasssec.glassnet-agent"
     static let installedBinary = "/Library/PrivilegedHelperTools/com.glasssec.glassnet-agent"

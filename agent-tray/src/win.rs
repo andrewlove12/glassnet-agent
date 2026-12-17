@@ -1,6 +1,6 @@
-//! Win32 calls for the tray helper. Every program is started by full path under the System32 folder that
-//! GetSystemDirectoryW returns, or by the agent next to this executable. Nothing is started by a bare name.
-//! Service state is read through the service control API. Changes run elevated (UAC) through ShellExecuteExW.
+//! Win32 calls for the tray helper. The tray never starts cmd.exe or a program by a bare name. Its only elevated program
+//! is the installed glassnet-agent.exe, next to this executable, started with ShellExecuteExW ("runas"). Service state
+//! is read through the service control API.
 
 use crate::status::{state_from_code, ServiceState};
 use std::ffi::OsStr;
@@ -13,7 +13,6 @@ use windows_sys::Win32::System::Services::{
     CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_MANAGER_CONNECT,
     SC_STATUS_PROCESS_INFO, SERVICE_QUERY_STATUS, SERVICE_STATUS_PROCESS,
 };
-use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
 use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
@@ -25,21 +24,6 @@ const ERROR_CANCELLED: u32 = 1223;
 
 pub fn wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
-}
-
-/// The System32 folder, e.g. C:\Windows\System32, from the system itself (not from the environment).
-pub fn system32() -> Result<PathBuf, String> {
-    let mut buf = vec![0u16; 260];
-    let n = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) };
-    if n == 0 || n as usize >= buf.len() {
-        return Err("cannot find the System32 folder".into());
-    }
-    Ok(PathBuf::from(String::from_utf16_lossy(&buf[..n as usize])))
-}
-
-/// A System32 program by its file name, as a full path (e.g. "cmd.exe").
-pub fn system_tool(name: &str) -> Result<PathBuf, String> {
-    Ok(system32()?.join(name))
 }
 
 /// The agent executable installed next to this helper. Refused when it is not there.
@@ -93,9 +77,9 @@ pub fn service_state() -> ServiceState {
     }
 }
 
-/// Runs `file` with `params` as an administrator (UAC prompt). With `wait`, returns the exit code. Without it, the
-/// process is started and the call returns 0 at once (used to open the log in an elevated editor).
-pub fn run_elevated(file: &Path, params: &str, wait: bool) -> Result<u32, String> {
+/// Runs `file` with `params` as an administrator (UAC prompt) and waits. Returns the exit code. `params` is the
+/// argument string only: the file is run directly, never through cmd.exe.
+pub fn run_elevated(file: &Path, params: &str) -> Result<u32, String> {
     let verb = wide("runas");
     let file_w = wide(&file.to_string_lossy());
     let params_w = wide(params);
@@ -105,7 +89,7 @@ pub fn run_elevated(file: &Path, params: &str, wait: bool) -> Result<u32, String
     info.lpVerb = verb.as_ptr();
     info.lpFile = file_w.as_ptr();
     info.lpParameters = params_w.as_ptr();
-    info.nShow = if wait { SW_HIDE as i32 } else { 1 };
+    info.nShow = SW_HIDE as i32;
     let ok = unsafe { ShellExecuteExW(&mut info) };
     if ok == 0 {
         let e = unsafe { GetLastError() };
@@ -114,10 +98,6 @@ pub fn run_elevated(file: &Path, params: &str, wait: bool) -> Result<u32, String
         } else {
             Err(format!("could not start {} (error {e})", file.display()))
         };
-    }
-    if !wait {
-        unsafe { CloseHandle(info.hProcess) };
-        return Ok(0);
     }
     unsafe {
         WaitForSingleObject(info.hProcess, INFINITE);

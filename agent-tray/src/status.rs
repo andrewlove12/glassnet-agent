@@ -145,11 +145,44 @@ pub fn panel_services(rows: &[ServiceRow], names: &HashMap<String, String>) -> V
         .collect()
 }
 
-/// The list the agent prints after a successful allow-network: "probe_networks now: a, b".
-pub fn parse_probe_networks_now(text: &str) -> Option<Vec<String>> {
-    text.lines()
-        .find_map(|l| l.trim().strip_prefix("probe_networks now:"))
-        .map(|rest| rest.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect())
+/// What `allow-network --out` wrote: the subnet list now in effect, one per line, or one "error: ..." line.
+pub fn parse_allow_file(text: &str) -> Result<Vec<String>, String> {
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if let Some(e) = lines.iter().find(|l| l.starts_with("error:")) {
+        return Err(e.trim_start_matches("error:").trim().to_string());
+    }
+    if lines.is_empty() {
+        return Err("the agent wrote nothing".into());
+    }
+    Ok(lines.iter().map(|s| s.to_string()).collect())
+}
+
+/// What `panel-read --out` wrote: one text field per read. A field that failed starts with "error:".
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PanelRead {
+    pub status: String,
+    pub export: String,
+    pub networks: String,
+    pub service_names: String,
+}
+
+pub fn parse_panel_read(json: &str) -> Result<PanelRead, String> {
+    let v: Value = serde_json::from_str(json).map_err(|e| format!("the agent's answer is not valid JSON: {e}"))?;
+    if v.get("format").and_then(Value::as_str) != Some("glassnet-panel-read-1") {
+        return Err("the agent's answer is in an unknown format".into());
+    }
+    let field = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| format!("the agent's answer has no \"{k}\""))
+    };
+    Ok(PanelRead {
+        status: field("status")?,
+        export: field("export")?,
+        networks: field("networks")?,
+        service_names: field("service_names")?,
+    })
 }
 
 /// A value that may be passed to the agent on a command line. Only what a subnet or a file name can contain.
@@ -162,33 +195,32 @@ pub fn is_plain_argument(s: &str) -> bool {
         && !s.contains('"')
 }
 
-/// Quotes one argument for a Windows command line. Refuses a value with a double quote in it (no escaping needed:
-/// is_plain_argument already excludes quotes, and every caller checks its values first).
-pub fn quote_arg(s: &str) -> Result<String, String> {
-    if s.contains('"') {
-        return Err(format!("refusing an argument with a quote: {s}"));
+/// Characters the helpers never pass to the elevated agent. % and ! are expanded and ^ and & split commands in cmd.exe,
+/// and a double quote ends an argument early. The helpers never start cmd.exe; this refusal is a second line of
+/// defence. The agent refuses the same characters in --out.
+pub const REFUSED_ARG_CHARS: [char; 5] = ['%', '^', '!', '&', '"'];
+
+/// One value for the elevated agent's command line. Refused when it is empty, holds a refused character or a control
+/// character. Otherwise returned in double quotes, so a space in a path stays inside one argument.
+pub fn agent_arg(s: &str) -> Result<String, String> {
+    if s.is_empty() {
+        return Err("refusing an empty argument".into());
+    }
+    if let Some(c) = s.chars().find(|c| REFUSED_ARG_CHARS.contains(c) || c.is_control()) {
+        return Err(format!("refusing an argument with the character {c:?}"));
     }
     Ok(format!("\"{s}\""))
 }
 
-/// Parameters for the elevated cmd.exe that writes the panel's four reads to new files: `status` (name, last result),
-/// `export-status` (service results), `networks` (allowed subnets) and `service-names` (names). With /s, cmd strips the
-/// outer quotes, so every inner path keeps its own. None of these commands prints or writes the token.
-pub fn elevated_panel_params(
-    agent: &str,
-    status_out: &str,
-    json_out: &str,
-    networks_out: &str,
-    names_out: &str,
-) -> Result<String, String> {
-    let a = quote_arg(agent)?;
-    let s = quote_arg(status_out)?;
-    let j = quote_arg(json_out)?;
-    let n = quote_arg(networks_out)?;
-    let m = quote_arg(names_out)?;
-    Ok(format!(
-        "/d /s /c \"{a} status > {s} 2>&1 & {a} export-status {j} & {a} networks > {n} 2>&1 & {a} service-names > {m} 2>&1\""
-    ))
+/// The arguments for `glassnet-agent panel-read --out <file>`. Only these arguments: no cmd.exe, no redirection.
+pub fn panel_read_params(out: &str) -> Result<String, String> {
+    Ok(format!("panel-read --out {}", agent_arg(out)?))
+}
+
+/// The arguments for `glassnet-agent allow-network <CIDR> --out <file>`. The agent checks the subnet again before it
+/// writes, and writes only the resulting list to the file.
+pub fn allow_params(cidr: &str, out: &str) -> Result<String, String> {
+    Ok(format!("allow-network {} --out {}", agent_arg(cidr)?, agent_arg(out)?))
 }
 
 #[cfg(test)]
@@ -274,44 +306,62 @@ mod tests {
     }
 
     #[test]
-    fn allow_output_gives_the_list_now_in_effect() {
+    fn allow_file_gives_the_list_now_in_effect_or_the_error() {
         assert_eq!(
-            parse_probe_networks_now("probe_networks now: 192.168.1.0/24, 10.20.0.0/16\nThe service picks this up\n"),
-            Some(vec!["192.168.1.0/24".into(), "10.20.0.0/16".into()])
+            parse_allow_file("192.168.1.0/24\n10.20.0.0/16\n"),
+            Ok(vec!["192.168.1.0/24".into(), "10.20.0.0/16".into()])
         );
-        assert_eq!(parse_probe_networks_now("error: nope"), None);
+        assert_eq!(parse_allow_file("error: nope\n"), Err("nope".into()));
+        assert!(parse_allow_file("").is_err());
     }
 
     #[test]
-    fn arguments_are_checked_and_quoted() {
+    fn panel_read_document_is_read_by_field() {
+        let doc = r#"{"format":"glassnet-panel-read-1","status":"Paired:    yes, as \"Pi\" (agent ab)\n",
+            "export":"{\"services\":[]}","networks":"none\n","service_names":"[]\n"}"#;
+        let p = parse_panel_read(doc).unwrap();
+        assert_eq!(p.networks, "none\n");
+        assert_eq!(p.service_names, "[]\n");
+        assert_eq!(parse_status_text(&p.status).name.as_deref(), Some("Pi"));
+        assert!(parse_panel_read(r#"{"status":"x"}"#).is_err(), "no format tag");
+        assert!(parse_panel_read("not json").is_err());
+    }
+
+    #[test]
+    fn each_refused_character_is_refused_in_every_argument() {
+        for c in REFUSED_ARG_CHARS {
+            let arg = format!("C:\\Users\\a{c}b\\Temp\\x.json");
+            assert!(agent_arg(&arg).is_err(), "{c} must be refused");
+            assert!(panel_read_params(&arg).is_err(), "{c} in the panel-read path");
+            assert!(allow_params("192.168.20.0/24", &arg).is_err(), "{c} in the allow-network path");
+            assert!(allow_params(&format!("192.168.{c}0.0/24"), "C:\\Users\\a\\Temp\\x.txt").is_err(), "{c} in the CIDR");
+            assert!(!is_plain_argument(&format!("192.168.20.0/24{c}")), "{c} is not a plain argument");
+        }
+        assert!(agent_arg("").is_err());
+        assert!(agent_arg("a\nb").is_err(), "control characters are refused");
+    }
+
+    #[test]
+    fn arguments_are_quoted_and_only_the_agent_is_run() {
+        assert_eq!(agent_arg("C:\\Program Files\\x.json").unwrap(), "\"C:\\Program Files\\x.json\"");
+        let p = panel_read_params("C:\\Users\\a\\AppData\\Local\\Temp\\s1.json").unwrap();
+        assert_eq!(p, "panel-read --out \"C:\\Users\\a\\AppData\\Local\\Temp\\s1.json\"");
+        assert!(!p.contains("cmd") && !p.contains('>') && !p.contains('&'), "no shell, no redirection");
+        let a = allow_params("192.168.20.0/24", "C:\\Users\\a\\AppData\\Local\\Temp\\s2.txt").unwrap();
+        assert_eq!(
+            a,
+            "allow-network \"192.168.20.0/24\" --out \"C:\\Users\\a\\AppData\\Local\\Temp\\s2.txt\""
+        );
+        assert!(!a.contains("uninstall") && !a.contains("--purge"));
+    }
+
+    #[test]
+    fn plain_argument_accepts_subnets_and_file_names_only() {
         assert!(is_plain_argument("192.168.20.0/24"));
         assert!(is_plain_argument("fd12:3456:789a::/48"));
         assert!(!is_plain_argument("192.168.1.0/24 & calc"));
         assert!(!is_plain_argument("x\"y"));
         assert!(!is_plain_argument("a|b"));
         assert!(!is_plain_argument(""));
-        assert_eq!(
-            quote_arg("C:\\Program Files\\GlassNet Agent\\glassnet-agent.exe").unwrap(),
-            "\"C:\\Program Files\\GlassNet Agent\\glassnet-agent.exe\""
-        );
-        assert!(quote_arg("a\"b").is_err());
-    }
-
-    #[test]
-    fn elevated_panel_command_keeps_each_path_quoted_and_reads_only() {
-        let p = elevated_panel_params(
-            "C:\\Program Files\\GlassNet Agent\\glassnet-agent.exe",
-            "C:\\Users\\a\\AppData\\Local\\Temp\\s1.txt",
-            "C:\\Users\\a\\AppData\\Local\\Temp\\s2.json",
-            "C:\\Users\\a\\AppData\\Local\\Temp\\s3.txt",
-            "C:\\Users\\a\\AppData\\Local\\Temp\\s4.json",
-        )
-        .unwrap();
-        assert!(p.starts_with("/d /s /c \"\"C:\\Program Files\\GlassNet Agent\\glassnet-agent.exe\" status > \""));
-        assert!(p.contains("export-status \"C:\\Users\\a\\AppData\\Local\\Temp\\s2.json\""));
-        assert!(p.contains("networks > \"C:\\Users\\a\\AppData\\Local\\Temp\\s3.txt\""));
-        assert!(p.contains("service-names > \"C:\\Users\\a\\AppData\\Local\\Temp\\s4.json\""));
-        assert!(!p.contains("uninstall") && !p.contains("allow-network"), "the read batch changes nothing");
-        assert!(elevated_panel_params("a\"b", "x", "y", "z", "w").is_err());
     }
 }

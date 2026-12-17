@@ -2,24 +2,24 @@
 //! same order. It runs as its own process (`glassnet-tray --panel`), so egui's event loop never shares a thread with the
 //! tray's.
 //!
-//! Reads that need the protected folder run elevated in one UAC prompt (status, status.json, networks, service names).
-//! Changes are the agent's own commands, run elevated from the installed copy: `allow-network` and `uninstall` (no
-//! --purge). The token is never read or shown. Nothing is started by a bare name.
+//! Reads that need the protected folder run elevated in one UAC prompt: the agent's own `panel-read` writes them to one
+//! new file, which this reads back. Changes are the agent's own commands, run elevated from the installed copy:
+//! `allow-network --out` and `uninstall` (no --purge). Nothing runs cmd.exe. The token is never read or shown.
+//! Nothing is started by a bare name.
 //!
 //! Quit prints "quit" on stdout and closes; the tray icon reads that line and exits too.
 
 use crate::icon;
 use crate::status::{
-    elevated_panel_params, is_plain_argument, panel_services, parse_networks_output, parse_probe_networks_now,
-    parse_service_names, parse_status_json, parse_status_text, quote_arg, PanelService,
-    ServiceState, Subnets,
+    allow_params, is_plain_argument, panel_read_params, panel_services, parse_allow_file, parse_networks_output,
+    parse_panel_read, parse_service_names, parse_status_json, parse_status_text, PanelService, ServiceState, Subnets,
 };
 use crate::win;
 use eframe::egui;
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, Sense, Stroke};
 use std::io::Write;
 use std::os::windows::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -109,59 +109,33 @@ pub fn run() -> i32 {
     }
 }
 
-fn quoted_path(p: &Path) -> Result<String, String> {
-    quote_arg(&p.to_string_lossy())
+fn take_file(p: &Path) -> String {
+    let text = std::fs::read_to_string(p).unwrap_or_default();
+    let _ = std::fs::remove_file(p);
+    text
 }
 
-/// Runs `cmd.exe /d /s /c "<command> > out 2>&1"` elevated, waits, and returns (exit code, output text).
-fn elevated_cmd(command: &str, out: &Path) -> Result<(u32, String), String> {
-    let cmd = win::system_tool("cmd.exe")?;
-    let params = format!("/d /s /c \"{command} > {} 2>&1\"", quoted_path(out)?);
-    let code = win::run_elevated(&cmd, &params, true)?;
-    let text = std::fs::read_to_string(out).unwrap_or_default();
-    let _ = std::fs::remove_file(out);
-    Ok((code, text))
-}
-
-/// The admin read: one UAC prompt, four read-only agent commands, four files the user owns. Returns the panel's data.
+/// The admin read: one UAC prompt, for the installed agent's `panel-read`. The agent writes its four reads to one new
+/// file in the user's temp folder, which this reads back. Returns the panel's data.
 fn read_details() -> Result<Details, String> {
     let agent = win::agent_exe()?;
-    let status_out = win::temp_file("status");
-    let json_out = win::temp_file("status-json");
-    let nets_out = win::temp_file("networks");
-    let names_out = win::temp_file("names");
-    let params = elevated_panel_params(
-        &agent.to_string_lossy(),
-        &status_out.to_string_lossy(),
-        &json_out.to_string_lossy(),
-        &nets_out.to_string_lossy(),
-        &names_out.to_string_lossy(),
-    )?;
-    let cmd = win::system_tool("cmd.exe")?;
-    let code = win::run_elevated(&cmd, &params, true)?;
-    let read = |p: &PathBuf| {
-        let text = std::fs::read_to_string(p).unwrap_or_default();
-        let _ = std::fs::remove_file(p);
-        text
+    let out = win::temp_file("panel");
+    let params = panel_read_params(&out.to_string_lossy())?;
+    let code = win::run_elevated(&agent, &params)?;
+    let doc = match parse_panel_read(&take_file(&out)) {
+        Ok(d) => d,
+        Err(_) => return Err(format!("Could not read the agent (exit {code}).")),
     };
-    let status_text = read(&status_out);
-    let json = read(&json_out);
-    let nets = read(&nets_out);
-    let names = read(&names_out);
-    if json.is_empty() && code != 0 {
-        let msg = status_text
-            .lines()
-            .find_map(|l| l.trim().strip_prefix("error:").map(|s| s.trim().to_string()))
-            .unwrap_or_else(|| format!("Could not read the agent (exit {code})."));
-        return Err(msg);
+    if let Some(msg) = doc.status.strip_prefix("error:") {
+        return Err(msg.trim().to_string());
     }
-    let parsed = parse_status_text(&status_text);
-    let rows = parse_status_json(&json).unwrap_or_default();
+    let parsed = parse_status_text(&doc.status);
+    let rows = parse_status_json(&doc.export).unwrap_or_default();
     Ok(Details {
         name: parsed.name,
         last_result: parsed.last_result,
-        services: panel_services(&rows, &parse_service_names(&names)),
-        subnets: parse_networks_output(&nets),
+        services: panel_services(&rows, &parse_service_names(&doc.service_names)),
+        subnets: parse_networks_output(&doc.networks),
     })
 }
 
@@ -182,22 +156,27 @@ fn check_subnet(agent: &Path, text: &str) -> Result<String, String> {
     Err(msg.strip_prefix("error: ").unwrap_or(&msg).to_string())
 }
 
-/// Writes the subnet with the agent's own allow-network, elevated (UAC). The agent checks it again before it writes.
+/// Writes the subnet with the agent's own allow-network, elevated (UAC). The agent checks it again before it writes,
+/// and writes only the resulting list to the new file this reads back.
 fn allow_elevated(agent: &Path, canonical: &str) -> Result<(String, Option<Vec<String>>), String> {
-    let command = format!("{} allow-network {}", quoted_path(agent)?, quote_arg(canonical)?);
     let out = win::temp_file("allow");
-    let (code, text) = elevated_cmd(&command, &out)?;
-    if code != 0 {
-        let msg = text.trim();
-        return Err(format!("Not saved: {}", msg.strip_prefix("error: ").unwrap_or(msg)));
+    let params = allow_params(canonical, &out.to_string_lossy())?;
+    let code = win::run_elevated(agent, &params)?;
+    let text = take_file(&out);
+    if code != 0 && text.trim().is_empty() {
+        return Err(format!("Not saved (exit {code})."));
     }
-    Ok((canonical.to_string(), parse_probe_networks_now(&text)))
+    match parse_allow_file(&text) {
+        Ok(list) if code == 0 => Ok((canonical.to_string(), Some(list))),
+        Ok(_) => Err(format!("Not saved (exit {code}).")),
+        Err(e) => Err(format!("Not saved: {e}")),
+    }
 }
 
 fn uninstall_elevated() -> Result<(), String> {
     let agent = win::agent_exe()?;
     // The installed agent, run elevated with its own `uninstall` (no --purge): config and token stay.
-    let code = win::run_elevated(&agent, "uninstall", true)?;
+    let code = win::run_elevated(&agent, "uninstall")?;
     if code == 0 {
         Ok(())
     } else {

@@ -146,7 +146,8 @@ list. It can:
   `agent/src/netedit.rs`), then runs `allow-network` as root (administrator prompt). A refused subnet shows the agent's
   error and nothing is written. It writes only `probe_networks`; the token line and file mode are unchanged.
 - **Uninstall GlassNet Agent**: confirm, then the installed copy's `uninstall` as root (administrator prompt). The
-  service is removed; config and token are kept. (`install` runs the bundled copy when the agent is not installed.)
+  service is removed; config and token are kept. (`install` copies the bundled CLI to a new root-owned folder, checks
+  that copy's code signature against team LN378HK5HF, and runs only the checked copy; see `rootInstallCommand`.)
 - **Load service results**: one administrator prompt for `status`, `export-status`, `networks` and `service-names`.
   These files are root-only, so nothing is read without that prompt.
 
