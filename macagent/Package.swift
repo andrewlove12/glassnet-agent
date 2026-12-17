@@ -8,10 +8,12 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .executable(name: "glassnet-agent", targets: ["glassnet-agent"]),
+        .executable(name: "GlassNetMenu", targets: ["GlassNetMenu"]),
     ],
     targets: [
         .target(name: "GlassNetAgentCore"),
         .executableTarget(name: "glassnet-agent", dependencies: ["GlassNetAgentCore"]),
+        .executableTarget(name: "GlassNetMenu", dependencies: ["GlassNetAgentCore"], path: "Sources/GlassNetMenu"),
         .testTarget(name: "GlassNetAgentCoreTests", dependencies: ["GlassNetAgentCore"]),
     ]
 )

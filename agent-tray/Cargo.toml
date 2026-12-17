@@ -1,0 +1,40 @@
+[workspace]
+
+[package]
+name = "glassnet-tray"
+version = "1.0.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+description = "GlassNet Agent tray helper for Windows: panel with status, allowed subnets, allow a subnet, uninstall"
+readme = "README.md"
+
+[[bin]]
+name = "glassnet-tray"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+tao = "0.34"
+tray-icon = "0.21"
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
+egui = "0.31"
+
+[target.'cfg(windows)'.dependencies]
+# Same major as the agent (agent/Cargo.toml). Service control, shell elevation and the System32 path.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Registry",
+    "Win32_System_Services",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

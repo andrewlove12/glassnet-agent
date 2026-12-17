@@ -5,6 +5,8 @@
 //!   glassnet-agent install            background service (systemd on Linux, Windows Service on Windows)
 //!   glassnet-agent uninstall          remove the service (--purge also deletes the config and token)
 //!   glassnet-agent status             pairing, last check-in and service results
+//!   glassnet-agent networks           subnets in probe_networks, one per line (read-only)
+//!   glassnet-agent service-names      cached service names as JSON, no results (read-only)
 //!   glassnet-agent test-services      probe services now (cached list, or ad-hoc flags) without the cloud
 
 #[macro_use]
@@ -15,6 +17,8 @@ mod config;
 #[cfg(any(target_os = "linux", test))]
 mod install;
 mod lanaddr;
+mod netedit;
+mod outfile;
 mod presets;
 mod probe;
 mod runloop;
@@ -27,6 +31,7 @@ mod win_service;
 use clap::{Parser, Subcommand};
 use config::Config;
 use service::{ExpectValue, ProbeResult, ServiceConfig};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -96,6 +101,34 @@ enum Command {
         #[arg(long)]
         insecure: bool,
     },
+    /// Allow one more home-network subnet to be probed (adds it to probe_networks). Needs admin on Windows.
+    AllowNetwork {
+        /// CIDR, e.g. 192.168.20.0/24 (no broader than /16, or /48 for IPv6)
+        cidr: String,
+        /// Check the subnet and print it, without writing anything (no admin needed)
+        #[arg(long, conflicts_with = "out")]
+        dry_run: bool,
+        /// Write the resulting subnet list (one per line, or one "error: ..." line) to this new file, not to stdout
+        #[arg(long, value_name = "FILE")]
+        out: Option<String>,
+    },
+    /// Write the panel's reads (status, export, networks, service names) as one JSON document to a new file.
+    /// For GlassNet Agent for Windows. Needs admin.
+    PanelRead {
+        /// New file in the user's temp folder (must not exist)
+        #[arg(long, value_name = "FILE")]
+        out: String,
+    },
+    /// Copy the latest service results (status.json, no secret) to a new file, or to stdout with "-".
+    ExportStatus {
+        /// New file to create (must not exist), or "-" for stdout
+        out: String,
+    },
+    /// Print the subnets in probe_networks, one per line (nothing else). Empty output: the key is absent, so this
+    /// computer's own subnet is used. "none": the key is present and empty. Read-only; needs admin to read the config.
+    Networks,
+    /// Print the cached service names as JSON [{"id","name"}] (no results, no secret). Read-only; needs admin.
+    ServiceNames,
     /// Windows service entry point (used by the service manager; not for manual use).
     #[command(hide = true)]
     Service,
@@ -121,6 +154,8 @@ fn main() -> ExitCode {
     // Uninstall is exempt so a broken install can still be removed.
     let guard = match &cli.command {
         Command::Uninstall { .. } | Command::Service => Ok(()),
+        // A dry run reads nothing, so it must work for an ordinary user (the tray calls it before the UAC prompt).
+        Command::AllowNetwork { dry_run: true, .. } => Ok(()),
         _ => config::refuse_reparse_in_managed(&path),
     };
     if let Err(e) = guard {
@@ -164,6 +199,11 @@ fn main() -> ExitCode {
                 },
             );
         }
+        Command::AllowNetwork { cidr, dry_run, out } => allow_network(&path, &dir, &cidr, dry_run, out.as_deref()),
+        Command::PanelRead { out } => panel_read(&path, &dir, &out),
+        Command::ExportStatus { out } => export_status(&path, &dir, &out),
+        Command::Networks => networks(&path, &dir),
+        Command::ServiceNames => service_names(&path, &dir),
         Command::Service => service_entry(path),
     };
     match result {
@@ -287,17 +327,24 @@ fn service_entry(path: PathBuf) -> Result<(), String> {
 }
 
 fn status(path: &Path, dir: &Path) -> Result<(), String> {
+    print!("{}", status_text(path, dir)?);
+    Ok(())
+}
+
+/// The text `status` prints. No token.
+fn status_text(path: &Path, dir: &Path) -> Result<String, String> {
     let cfg = Config::load(path)?;
     if cfg.is_paired() {
         config::check_dir_for_run(dir)?;
     }
-    println!("Config:    {}", path.display());
-    println!("Server:    {}", cfg.effective_server());
+    let mut out = String::new();
+    out += &format!("Config:    {}\n", path.display());
+    out += &format!("Server:    {}\n", cfg.effective_server());
     if cfg.is_paired() {
         let short: String = cfg.agent_id.chars().take(8).collect();
-        println!("Paired:    yes, as \"{}\" (agent {short})", cfg.name);
+        out += &format!("Paired:    yes, as \"{}\" (agent {short})\n", cfg.name);
     } else {
-        println!("Paired:    no. Run: glassnet-agent pair <CODE>");
+        out += "Paired:    no. Run: glassnet-agent pair <CODE>\n";
     }
     match runloop::load_status(dir).filter(|_| cfg.is_paired()) {
         Some(s) => {
@@ -305,15 +352,120 @@ fn status(path: &Path, dir: &Path) -> Result<(), String> {
                 .last_checkin
                 .map(|t| format!("{} UTC", logging::timestamp(t)))
                 .unwrap_or_else(|| "never".into());
-            println!("Last OK check-in: {when}");
-            println!("Last result:      {}", s.last_result);
+            out += &format!("Last OK check-in: {when}\n");
+            out += &format!("Last result:      {}\n", s.last_result);
             for r in &s.services {
-                println!("  {}", fmt_result(r));
+                out += &format!("  {}\n", fmt_result(r));
             }
         }
-        None => println!("No check-in yet."),
+        None => out += "No check-in yet.\n",
     }
+    Ok(out)
+}
+
+/// `panel-read`: the reads the Windows panel needs, as one JSON document in a new file. Each read is a text field;
+/// a read that fails holds "error: ..." with the agent's own reason. No field holds the token.
+fn panel_read(path: &Path, dir: &Path, out: &str) -> Result<(), String> {
+    let text = |r: Result<String, String>| r.unwrap_or_else(|e| format!("error: {e}\n"));
+    let doc = serde_json::json!({
+        "format": "glassnet-panel-read-1",
+        "status": text(status_text(path, dir)),
+        "export": text(status_json_body(path, dir).map(|b| String::from_utf8_lossy(&b).into_owned())),
+        "networks": text(networks_text(path, dir)),
+        "service_names": text(service_names_text(path, dir)),
+    });
+    outfile::write_new_in_temp(out, format!("{doc}\n").as_bytes())
+}
+
+/// `allow-network`: validates the subnet, then adds it to probe_networks. The running service re-reads config.toml on
+/// its next check-in, so it is not restarted here. With --out, the result goes to that new file and not to stdout.
+/// The output file is opened before the config is touched: a refused --out changes nothing.
+fn allow_network(path: &Path, dir: &Path, cidr: &str, dry_run: bool, out: Option<&str>) -> Result<(), String> {
+    if dry_run {
+        let canonical = netedit::validate_entry(cidr)?;
+        println!("{canonical}");
+        return Ok(());
+    }
+    let Some(out) = out else {
+        let nets = allow_network_write(path, dir, cidr)?;
+        println!("probe_networks now: {}", nets.join(", "));
+        println!("The service picks this up at its next check-in. It is not restarted.");
+        return Ok(());
+    };
+    let file = outfile::open_new_in_temp(out)?;
+    let result = allow_network_write(path, dir, cidr);
+    let body = match &result {
+        Ok(nets) => format!("{}\n", nets.join("\n")),
+        Err(e) => format!("error: {e}\n"),
+    };
+    outfile::fill(file, body.as_bytes())?;
+    result.map(|_| ())
+}
+
+fn allow_network_write(path: &Path, dir: &Path, cidr: &str) -> Result<Vec<String>, String> {
+    config::check_dir_for_run(dir)?;
+    let nets = netedit::allow_network(path, cidr)?;
+    // The folder must still meet the rules after the write (the write does not change them).
+    config::check_dir_for_run(dir)?;
+    Ok(nets)
+}
+
+/// `networks`: prints the subnets in probe_networks, one per line, and nothing else (see netedit::networks_listing).
+fn networks(path: &Path, dir: &Path) -> Result<(), String> {
+    print!("{}", networks_text(path, dir)?);
     Ok(())
+}
+
+fn networks_text(path: &Path, dir: &Path) -> Result<String, String> {
+    let cfg = Config::load(path)?;
+    if cfg.is_paired() {
+        config::check_dir_for_run(dir)?;
+    }
+    let text = fs::read_to_string(path).unwrap_or_default();
+    netedit::networks_listing(&text)
+}
+
+/// `service-names`: the cached service list as JSON [{"id","name"}]. No results and no token.
+fn service_names(path: &Path, dir: &Path) -> Result<(), String> {
+    println!("{}", service_names_text(path, dir)?.trim_end());
+    Ok(())
+}
+
+fn service_names_text(path: &Path, dir: &Path) -> Result<String, String> {
+    if Config::load(path)?.is_paired() {
+        config::check_dir_for_run(dir)?;
+    }
+    let rows: Vec<serde_json::Value> = runloop::load_services(dir)
+        .iter()
+        .map(|s| serde_json::json!({ "id": s.id, "name": s.name }))
+        .collect();
+    Ok(format!("{}\n", serde_json::Value::Array(rows)))
+}
+
+/// The status.json body (service results, no token), as export-status and panel-read read it.
+fn status_json_body(path: &Path, dir: &Path) -> Result<Vec<u8>, String> {
+    if Config::load(path)?.is_paired() {
+        config::check_dir_for_run(dir)?;
+    }
+    fs::read(dir.join("status.json")).map_err(|e| format!("no status.json yet: {e}"))
+}
+
+/// `export-status`: writes a copy of status.json (no token) to a new file or stdout.
+fn export_status(path: &Path, dir: &Path, out: &str) -> Result<(), String> {
+    let body = status_json_body(path, dir)?;
+    if out == "-" {
+        use std::io::Write;
+        std::io::stdout().write_all(&body).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    // create_new refuses an existing file or a symlink at the path, so nothing is overwritten.
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(out)
+        .map_err(|e| format!("cannot create {out}: {e}"))?;
+    use std::io::Write;
+    f.write_all(&body).map_err(|e| format!("cannot write {out}: {e}"))
 }
 
 struct TestArgs {

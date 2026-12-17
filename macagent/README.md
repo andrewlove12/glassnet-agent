@@ -132,4 +132,31 @@ Sources/GlassNetAgentCore/   the agent (library): config, LAN rules, probes, clo
 Sources/glassnet-agent/      the executable (main.swift only)
 Tests/GlassNetAgentCoreTests/
 scripts/release.sh           universal build, Developer ID signing, notarization, zip
+Sources/GlassNetMenu/        the menu-bar app (SwiftUI MenuBarExtra, LSUIElement: no Dock icon)
+scripts/build-menu-app.sh    builds "GlassNet Agent.app" (menu app + agent CLI in Contents/Resources), unsigned
 ```
+
+## Menu-bar app
+
+`GlassNet Agent.app` shows the agent in the menu bar: running or stopped, the agent's name, the last check-in result, each
+service by name (from the cached `services.json`) with up or down and its milliseconds, and the **Allowed subnets**
+list. It can:
+
+- **Allow a subnet**: validates the CIDR with the agent's own rules (`validateProbeEntry`: the same limits as
+  `agent/src/netedit.rs`), then runs `allow-network` as root (administrator prompt). A refused subnet shows the agent's
+  error and nothing is written. It writes only `probe_networks`; the token line and file mode are unchanged.
+- **Uninstall GlassNet Agent**: confirm, then the installed copy's `uninstall` as root (administrator prompt). The
+  service is removed; config and token are kept. (`install` copies the bundled CLI to a new root-owned folder, checks
+  that copy's code signature against team LN378HK5HF, and runs only the checked copy; see `rootInstallCommand`.)
+- **Load service results**: one administrator prompt for `status`, `export-status`, `networks` and `service-names`.
+  These files are root-only, so nothing is read without that prompt.
+
+Root commands run only the installed, root-owned binary in `/Library/PrivilegedHelperTools`, never a file in the app
+bundle. The CLI has the read-only commands too: `glassnet-agent allow-network <CIDR> [--dry-run]`,
+`glassnet-agent export-status`, `glassnet-agent networks` (one CIDR per line; empty = this machine's own subnet;
+`none` = the list was cleared) and `glassnet-agent service-names` (JSON `[{"id","name"}]`). None of them prints the token.
+
+`-preview` shows demo data (two subnets, two named services) and runs nothing: Uninstall and Allow do not call the agent.
+
+Not in v1: pairing from the menu (use `pair` in Terminal). The bundle is unsigned until the release step signs and
+notarizes it.
