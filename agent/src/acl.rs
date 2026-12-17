@@ -10,6 +10,8 @@
 
 pub const SID_SYSTEM: &str = "S-1-5-18";
 pub const SID_ADMINS: &str = "S-1-5-32-544";
+/// BUILTIN\\Users. Read and execute on the program folder only, so the signed-in user can start the tray.
+pub const SID_USERS: &str = "S-1-5-32-545";
 pub const SERVICE_ACCOUNT: &str = "NT SERVICE\\GlassNetAgent";
 /// Service SIDs (virtual service accounts) all start with this. Only an administrator can add one to a folder ACL.
 pub const SERVICE_SID_PREFIX: &str = "S-1-5-80-";
@@ -60,15 +62,22 @@ fn grant(sid: &str, rights: Rights, inherit: bool) -> Grant {
     }
 }
 
-/// The grant list that locks the installed program: its folder (`dir`, inherited to the .exe) or the .exe itself.
-/// SYSTEM and Administrators get full control; the service account gets read and execute. The DACL is protected,
-/// so a user's rights on the parent folder don't reach the program the service runs.
+/// The grant list that locks the installed program.
+///
+/// The folder (`dir`) is inherited: SYSTEM and Administrators full control, the service account read and execute,
+/// and BUILTIN\\Users read and execute. Users can open the tray in that folder. Read and execute does not let them
+/// add or replace a file. The service exe is then given its own protected list (`dir` false): SYSTEM, Administrators,
+/// and the service account only, so a user's rights on the folder do not reach the program the service runs.
 pub fn program_grants(service_sid: &str, dir: bool) -> Vec<Grant> {
-    vec![
+    let mut out = vec![
         grant(SID_SYSTEM, Rights::Full, dir),
         grant(SID_ADMINS, Rights::Full, dir),
         grant(service_sid, Rights::ReadExecute, dir),
-    ]
+    ];
+    if dir {
+        out.push(grant(SID_USERS, Rights::ReadExecute, true));
+    }
+    out
 }
 
 /// The grant list for the protected data folder: SYSTEM and Administrators full control, and, once the service
@@ -544,16 +553,15 @@ mod program_grant_tests {
     const SVC: &str = "S-1-5-80-1-2-3-4-5";
 
     #[test]
-    fn folder_grants_are_inherited_and_admin_or_system_only_plus_service_read() {
+    fn folder_grants_let_users_read_and_execute_and_nothing_more() {
         let g = program_grants(SVC, true);
-        assert_eq!(g.len(), 3);
-        assert!(
-            g.iter().all(|x| x.inherit),
-            "folder entries pass to children (OI|CI)"
-        );
+        assert_eq!(g.len(), 4);
+        assert!(g.iter().all(|x| x.inherit), "folder entries pass to children (OI|CI)");
+        let users = g.iter().find(|x| x.sid == SID_USERS).unwrap();
+        assert_eq!(users.rights, Rights::ReadExecute);
         assert_eq!(
             sddl(&g),
-            format!("D:P(A;OICI;FA;;;S-1-5-18)(A;OICI;FA;;;S-1-5-32-544)(A;OICI;FRFX;;;{SVC})")
+            format!("D:P(A;OICI;FA;;;S-1-5-18)(A;OICI;FA;;;S-1-5-32-544)(A;OICI;FRFX;;;{SVC})(A;OICI;FRFX;;;S-1-5-32-545)")
         );
     }
 
@@ -604,7 +612,10 @@ mod program_grant_tests {
             .chain(folder_grants(Some(SVC)).iter())
         {
             assert!(
-                g.sid == SID_SYSTEM || g.sid == SID_ADMINS || g.sid.starts_with(SERVICE_SID_PREFIX),
+                g.sid == SID_SYSTEM
+                    || g.sid == SID_ADMINS
+                    || g.sid == SID_USERS
+                    || g.sid.starts_with(SERVICE_SID_PREFIX),
                 "{}",
                 g.sid
             );
