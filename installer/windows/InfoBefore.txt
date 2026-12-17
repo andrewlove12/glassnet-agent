@@ -1,0 +1,7 @@
+GlassNet Agent installs a small service on this PC and a tray icon.
+
+The service checks the devices you add in the GlassNet app, such as Jellyfin or Proxmox, and reports them to your phone. The tray icon is where you allow another home subnet and uninstall.
+
+You will be asked for a pairing code from the GlassNet app. The code lasts 10 minutes. You can leave it blank and pair later.
+
+This setup is not code-signed. Windows will show a security prompt because of that.
