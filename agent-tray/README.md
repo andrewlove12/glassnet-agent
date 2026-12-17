@@ -21,8 +21,9 @@ the agent's folder rights and never writes `config.toml` itself.
    The service is removed; config and token are kept.
 7. **Quit GlassNet Agent**: closes the panel and the tray icon.
 
-The tray never starts a program by a bare name. `cmd.exe` is launched from the System32 folder that
-`GetSystemDirectoryW` returns. The agent is the `glassnet-agent.exe` next to the tray executable.
+The tray never starts `cmd.exe` and never starts a program by a bare name. It elevates
+`glassnet-agent.exe` directly (`panel-read`, `allow-network --out`, `uninstall`). Any System32 tool
+is taken from the folder `GetSystemDirectoryW` returns.
 
 ## Rules it keeps
 
