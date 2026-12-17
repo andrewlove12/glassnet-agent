@@ -79,8 +79,8 @@ struct Panel {
 
 /// Runs the panel window and returns the process exit code.
 pub fn run() -> i32 {
-    let size = 64u32;
-    let icon = egui::IconData { rgba: icon::shield_rgba(size), width: size, height: size };
+    let size = icon::PANEL_SIZE;
+    let icon = egui::IconData { rgba: icon::panel_rgba(), width: size, height: size };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("GlassNet Agent")

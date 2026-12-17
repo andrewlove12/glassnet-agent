@@ -20,6 +20,10 @@ tray-icon = "0.21"
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
 egui = "0.31"
 
+[build-dependencies]
+# Compiles assets/glassnet.rc (the GlassNet icon) into the exe (build.rs, Windows MSVC only).
+embed-resource = "3"
+
 [target.'cfg(windows)'.dependencies]
 # Same major as the agent (agent/Cargo.toml). Service control, shell elevation and the System32 path.
 windows-sys = { version = "0.61", features = [

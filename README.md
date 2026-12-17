@@ -92,7 +92,8 @@ The agent is open source, and the Windows binary is built in public by GitHub Ac
 
 ## Uninstall
 
-- **Windows** (Administrator PowerShell, in the folder with the downloaded file): `.\glassnet-agent-windows-x64.exe uninstall`. Add `--purge` to also delete the config and token.
+- **Windows, Apps or Control Panel**: uninstall **GlassNet Agent** there. This removes the service, the program files and the local data in `C:\ProgramData\GlassNet` (pairing token, configuration and logs). Installing again then needs a new pairing code from the GlassNet app. If the uninstall cannot remove the service or that data, it stops with a message and the program files stay installed. Fix the reason, then uninstall again.
+- **Windows, command line** (Administrator PowerShell, in the folder with the downloaded file): `.\glassnet-agent-windows-x64.exe uninstall`. Add `--purge` to also delete the config, token and logs, as Apps does.
 - **Linux**: `sudo glassnet-agent uninstall`. Add `--purge` to also delete `/etc/glassnet-agent/`, `/var/lib/glassnet-agent/` and the service user.
 - **macOS**: `sudo /Library/PrivilegedHelperTools/com.glasssec.glassnet-agent uninstall`. Add `--purge` to also delete the config and token.
 

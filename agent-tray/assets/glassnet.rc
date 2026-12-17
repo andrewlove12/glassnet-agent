@@ -1,0 +1,4 @@
+// Resource script for glassnet-tray.exe: the GlassNet icon as the executable's icon resource (ID 1).
+// Kept to this one line on purpose. winres wrote version strings from a HashMap, so two builds of the same source gave
+// different bytes (CI rejects that). embed-resource compiles this file as written.
+1 ICON "glassnet.ico"

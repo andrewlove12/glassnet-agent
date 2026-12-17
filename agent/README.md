@@ -51,7 +51,7 @@ The service runs as the built-in virtual account `NT SERVICE\GlassNetAgent`, not
 to the data folder. `install`, `pair`, `status` and `uninstall` need an Administrator prompt. `install` refuses a data folder (or its parent `C:\ProgramData\GlassNet`) that already exists with another owner, with extra
 permissions, or as a junction or symlink. Remove that folder (or run `uninstall --purge`) and install again.
 
-To remove it: `.\glassnet-agent-windows-x64.exe uninstall` (add `--purge` to also delete the config and token).
+To remove it: `.\glassnet-agent-windows-x64.exe uninstall` (add `--purge` to also delete the config, token and logs). Uninstalling GlassNet Agent from Apps or Control Panel runs `uninstall --purge`: it also deletes `C:\ProgramData\GlassNet`, so pairing needs a new code from the GlassNet app after a reinstall.
 
 ## Install: Linux (x64 and Raspberry Pi)
 

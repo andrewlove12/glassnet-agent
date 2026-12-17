@@ -5,3 +5,5 @@ The service checks the devices you add in the GlassNet app, such as Jellyfin or 
 You will be asked for a pairing code from the GlassNet app. The code lasts 10 minutes. You can leave it blank and pair later.
 
 This setup is not code-signed. Windows will show a security prompt because of that.
+
+Uninstalling GlassNet Agent from Apps or Control Panel also erases this PC's pairing, configuration and logs in C:\ProgramData\GlassNet. Installing it again will then need a new pairing code from the GlassNet app.

@@ -24,8 +24,8 @@ pub enum UserEvent {
 }
 
 fn tray_icon_image() -> Icon {
-    let size = 32u32;
-    Icon::from_rgba(icon::shield_rgba(size), size, size).expect("valid icon")
+    let size = icon::TRAY_SIZE;
+    Icon::from_rgba(icon::tray_rgba(), size, size).expect("valid icon")
 }
 
 /// Starts the panel unless one is already open. The reader thread watches the panel's stdout: a "quit" line asks the
