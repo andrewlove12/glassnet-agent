@@ -48,9 +48,16 @@ jobs:
         if: ${{ !startsWith(github.ref, 'refs/tags/agent-v') }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: agent
+          workspaces: |
+            agent
+            agent-tray
       # bash, not the Windows default shell: PowerShell fails this step when cargo writes to stderr.
       - shell: bash
+        run: cargo test --locked
+      - name: Test Windows tray helper
+        if: runner.os == 'Windows'
+        shell: bash
+        working-directory: agent-tray
         run: cargo test --locked
 
   macos:
@@ -171,9 +178,67 @@ jobs:
             agent/${{ matrix.asset }}.sha256
           if-no-files-found: error
 
+
+  build-tray:
+    name: build glassnet-tray-windows-x64.exe
+    needs: test
+    runs-on: windows-2025
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.0 # must match rust-toolchain.toml
+          targets: x86_64-pc-windows-msvc
+      - name: Build the tray twice and compare
+        shell: bash
+        run: |
+          set -euo pipefail
+          native() { cygpath -w "$1" 2>/dev/null || printf '%s' "$1"; }
+          cargo_home="$(native "${CARGO_HOME:-$HOME/.cargo}")"
+          sysroot="$(native "$(rustc --print sysroot)")"
+          build_in() {
+            local dir="$1"
+            rm -rf "$dir"
+            mkdir -p "$dir"
+            cp -a "$GITHUB_WORKSPACE/agent-tray/." "$dir/"
+            local ndir
+            ndir="$(native "$dir")"
+            (
+              cd "$dir"
+              RUSTFLAGS="--remap-path-prefix=$ndir=/src --remap-path-prefix=$sysroot=/rust-sysroot --remap-path-prefix=$cargo_home=/cargo -C target-feature=+crt-static -C link-arg=/Brepro" \
+                CARGO_TARGET_DIR="$ndir/target" \
+                cargo build --release --locked --target x86_64-pc-windows-msvc
+            )
+            cp "$dir/target/x86_64-pc-windows-msvc/release/glassnet-tray.exe" "$dir.bin"
+          }
+          build_in "$RUNNER_TEMP/tray-a"
+          build_in "$RUNNER_TEMP/tray-b"
+          a=$(sha256sum "$RUNNER_TEMP/tray-a.bin" | cut -d' ' -f1)
+          b=$(sha256sum "$RUNNER_TEMP/tray-b.bin" | cut -d' ' -f1)
+          echo "glassnet-tray-windows-x64.exe build 1 sha256: $a"
+          echo "glassnet-tray-windows-x64.exe build 2 sha256: $b"
+          if [ "$a" != "$b" ]; then
+            echo "::error::glassnet-tray is not reproducible" >&2
+            exit 1
+          fi
+          mkdir -p "$GITHUB_WORKSPACE/agent-tray"
+          cp "$RUNNER_TEMP/tray-a.bin" "$GITHUB_WORKSPACE/agent-tray/glassnet-tray-windows-x64.exe"
+          (cd "$GITHUB_WORKSPACE/agent-tray" && sha256sum glassnet-tray-windows-x64.exe > glassnet-tray-windows-x64.exe.sha256)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: glassnet-tray-windows-x64.exe
+          path: |
+            agent-tray/glassnet-tray-windows-x64.exe
+            agent-tray/glassnet-tray-windows-x64.exe.sha256
+          if-no-files-found: error
+
   release:
     name: publish release
-    needs: build
+    needs: [build, build-tray]
     # Releases only from a push of an agent-v* tag. workflow_dispatch can never publish.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/agent-v')
     runs-on: ubuntu-24.04
@@ -207,6 +272,7 @@ jobs:
             dist/glassnet-agent-windows-x64.exe
             dist/glassnet-agent-linux-x64
             dist/glassnet-agent-linux-arm64
+            dist/glassnet-tray-windows-x64.exe
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -216,5 +282,5 @@ jobs:
           version="${tag#agent-v}"
           gh release create "$tag" dist/* \
             --title "GlassNet Agent ${version}" \
-            --notes "Binaries for Windows x64, Linux x64 and Linux arm64 (Raspberry Pi). Verify with SHA256SUMS and gh attestation verify. See agent/README.md for install steps." \
+            --notes "Windows, Linux x64, and Linux arm64 command-line agent, plus the Windows tray app (glassnet-tray-windows-x64.exe). The Mac command-line zip and the Mac menu-bar app are attached after notarization. Verify with SHA256SUMS. See agent/README.md." \
             --verify-tag

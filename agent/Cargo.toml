@@ -4,7 +4,7 @@ members = ["."]
 
 [package]
 name = "glassnet-agent"
-version = "1.0.1"
+version = "1.0.2"
 edition = "2021"
 rust-version = "1.75"
 description = "GlassNet Agent: reports home internet and LAN service status to GlassNet Cloud"
