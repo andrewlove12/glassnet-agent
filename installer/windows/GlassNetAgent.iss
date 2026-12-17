@@ -50,7 +50,11 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\glassnet-agent.exe"; Parameters: "install"; StatusMsg: "Installing the GlassNet Agent service..."; Flags: runhidden waituntilterminated
-Filename: "{app}\glassnet-tray.exe"; Description: "Open GlassNet Agent"; Flags: nowait postinstall skipifsilent
+; install locks the folder to Administrators and the service. The signed-in user must still be able to open the tray.
+; Users get Read and Execute on the folder and the tray only. The agent exe keeps the locked DACL install just set.
+Filename: "{sys}\icacls.exe"; Parameters: """{app}"" /grant *S-1-5-32-545:(RX)"; StatusMsg: "Allowing your account to open GlassNet Agent..."; Flags: runhidden waituntilterminated
+Filename: "{sys}\icacls.exe"; Parameters: """{app}\glassnet-tray.exe"" /grant *S-1-5-32-545:(RX)"; Flags: runhidden waituntilterminated
+Filename: "{app}\glassnet-tray.exe"; Description: "Open GlassNet Agent"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM glassnet-tray.exe"; Flags: runhidden waituntilterminated; RunOnceId: "StopTray"
