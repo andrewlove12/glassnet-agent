@@ -245,7 +245,7 @@ jobs:
           tray_exe="$(cygpath -w "$GITHUB_WORKSPACE/agent-tray/target/release/glassnet-tray.exe")"
           out_dir="$(cygpath -w "$GITHUB_WORKSPACE/dist")"
           iss_file="$(cygpath -w "$GITHUB_WORKSPACE/installer/windows/GlassNetAgent.iss")"
-          "$iscc_path" /DAppVersion="$VERSION" /DAgentExe=\"$agent_exe\" /DTrayExe=\"$tray_exe\" /O"$out_dir" "$iss_file"
+          "$iscc_path" "/DAppVersion=$VERSION" "/DAgentExe=$agent_exe" "/DTrayExe=$tray_exe" "/O$out_dir" "$iss_file"
           mv "$GITHUB_WORKSPACE/dist/GlassNetAgent-$VERSION-windows-setup.exe" "$GITHUB_WORKSPACE/dist/glassnet-agent-$VERSION-windows-x64"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
