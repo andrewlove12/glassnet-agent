@@ -5,7 +5,7 @@ on:
     branches: [main]
     tags: ["agent-v*"]
   pull_request:
-    paths: ["agent/**", "macagent/**", ".github/workflows/agent.yml"]
+    paths: ["agent/**", "agent-tray/**", "installer/**", "scripts/**", "tests/**", "docs/RELEASE-PACKAGING.md", "macagent/**", ".github/workflows/agent.yml"]
   workflow_dispatch:
 
 # Least privilege by default. Each job below widens only what it needs.
