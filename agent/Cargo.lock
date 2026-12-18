@@ -333,7 +333,7 @@ dependencies = [
 ]
 
 [[package]]
-[0mname = "glassnet-agent"
+name = "glassnet-agent"
 version = "1.0.6"
 dependencies = [
  "clap",
