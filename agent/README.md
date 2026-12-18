@@ -20,6 +20,7 @@ Release binaries are on the GitHub Releases page for tags `agent-v*`:
 
 | File | For |
 |---|---|
+| `glassnet-agent-1.0.7-macos.zip` | macOS 14+: signed menu-bar app and embedded agent; extract and open `GlassNet Agent.app` |
 | `glassnet-agent-1.0.7-windows-x64.exe` | Windows 10/11: combined installer for the service and tray app |
 | `glassnet-agent-linux-x64` | Linux x86-64 (Debian, Ubuntu, Fedora, Proxmox host, TrueNAS SCALE, ...) |
 | `glassnet-agent-linux-arm64` | Linux ARM64: Raspberry Pi 3, 4 and 5 running 64-bit Raspberry Pi OS |
@@ -28,12 +29,9 @@ Check the download against `SHA256SUMS` in the same release. Linux: `sha256sum -
 
 ## Install: Windows
 
-Release 1.0.7 is one installer containing both the agent service and tray app. Download and run
-`glassnet-agent-1.0.7-windows-x64.exe`; do not rename it or substitute the raw agent executable. Follow the installer
-pairing dialog and enter the 8-character code from the GlassNet app (valid for 10 minutes). The installer registers and
-starts the service and launches the tray app. The token is stored in
-`C:\ProgramData\GlassNet\Agent\config.toml`, protected for SYSTEM and Administrators. Logs are in
-`C:\ProgramData\GlassNet\Agentgent.log`; service name: `GlassNetAgent`.
+Release 1.0.7 is one Inno Setup installer containing the service agent and tray. Verify its SHA-256 against the exact filename in `SHA256SUMS`, run the `.exe`, and enter the 8-character pairing code when prompted (valid 10 minutes; it may be left blank for later pairing). It registers and starts the machine-level `GlassNetAgent` service as `NT SERVICE\GlassNetAgent` and launches the tray separately in the signed-in user's session. The service runs at boot independently of the tray. Config/token: `C:\ProgramData\GlassNet\Agent\config.toml`; log: `C:\ProgramData\GlassNet\Agent\agent.log`.
+
+This setup `.exe` is not a CLI; do not use it for `pair`, `install` or `status`. Check the machine service in Services or `sc.exe query GlassNetAgent`. The tray panel reports service state and loads details on request; closing the tray does not stop the service. Uninstall via Apps > Installed apps or the tray; setup removes local pairing data, so reinstall requires a new code.
 
 To remove it, use **Apps > Installed apps > GlassNet Agent**. This removes the service, program files, tray app and
 local data, so pairing after reinstall requires a new code. Historical release 1.0.6 used an extensionless Windows
@@ -45,7 +43,10 @@ Run these as root (or with `sudo`). The config holds the token: it is mode 0600,
 `glassnet-agent`, and nobody else can read it.
 
 ```sh
-sudo install -m 0755 glassnet-agent-linux-x64 /usr/local/bin/glassnet-agent   # arm64 on a Pi
+# x86-64 Linux (uname -m: x86_64):
+sudo install -m 0755 glassnet-agent-linux-x64 /usr/local/bin/glassnet-agent
+# OR 64-bit ARM Linux / Raspberry Pi (uname -m: aarch64):
+# sudo install -m 0755 glassnet-agent-linux-arm64 /usr/local/bin/glassnet-agent
 sudo glassnet-agent pair ABCD2345              # code from the app, valid 10 minutes
 sudo glassnet-agent install                    # systemd unit, enabled and started now
 glassnet-agent status

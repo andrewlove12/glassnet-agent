@@ -10,7 +10,9 @@ same wire protocol, and enforces the same local rules: see [`agent/DESIGN.md`](.
 
 ## Use
 
-For release 1.0.7, download and extract `glassnet-agent-1.0.7-macos.zip`, then open the bundled `GlassNet Agent.app`. The app includes the CLI and menu-bar UI; setup runs from its menu. For manual CLI installation, the signed binary is available in the package:
+Download the single `glassnet-agent-1.0.7-macos.zip`, extract it, and open the bundled `GlassNet Agent.app` (no separate CLI download). Click its menu-bar item to view status; choose **Load service results…** and approve the administrator prompt for pairing/details as requested. **Allow a subnet** adds a network; **Uninstall GlassNet Agent** removes the service while keeping config/token.
+
+For manual CLI installation instead, the signed binary is in the extracted package:
 
 ```sh
 sudo ./glassnet-agent pair ABCD2345            # code from the GlassNet app, valid 10 minutes
@@ -137,6 +139,10 @@ scripts/build-menu-app.sh    builds "GlassNet Agent.app" (menu app + agent CLI i
 ```
 
 ## Menu-bar app
+
+For the release, extract the one zip and move `GlassNet Agent.app` to `/Applications` or another trusted application folder, then open it. Click the menu-bar shield item. Use **Load service results…** to request administrator approval and see pairing, last check-in, named service results and allowed subnets. To set up manually: `sudo ./glassnet-agent pair CODE`, then `sudo ./glassnet-agent install`; verify with `sudo /Library/PrivilegedHelperTools/com.glasssec.glassnet-agent status`. Uninstall from the menu or run that installed path with `uninstall`; add `--purge` only to erase config/token. These are instructions for the intended package, not a claim that the release is published.
+
+For the release, extract the one zip and move `GlassNet Agent.app` to `/Applications` or another trusted application folder, then open it. Click the menu-bar shield item. Use **Load service results…** to request administrator approval and see pairing, last check-in, named service results and allowed subnets. To set up manually: `sudo ./glassnet-agent pair CODE`, then `sudo ./glassnet-agent install`; verify with `sudo /Library/PrivilegedHelperTools/com.glasssec.glassnet-agent status`. Uninstall from the menu or run that installed path with `uninstall`; add `--purge` only to erase config/token. These are instructions for the intended package, not a claim that the release is published.
 
 `GlassNet Agent.app` shows the agent in the menu bar: running or stopped, the agent's name, the last check-in result, each
 service by name (from the cached `services.json`) with up or down and its milliseconds, and the **Allowed subnets**
