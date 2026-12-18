@@ -5,7 +5,7 @@ on:
     branches: [main]
     tags: ["agent-v*"]
   pull_request:
-    paths: ["agent/**", "macagent/**", ".github/workflows/agent.yml"]
+    paths: ["agent/**", "agent-tray/**", "installer/**", "scripts/**", "tests/**", "docs/RELEASE-PACKAGING.md", "macagent/**", ".github/workflows/agent.yml"]
   workflow_dispatch:
 
 # Least privilege by default. Each job below widens only what it needs.
@@ -180,8 +180,8 @@ jobs:
 
 
   build-tray:
-    name: build glassnet-tray-windows-x64.exe
-    needs: test
+    name: build combined Windows installer
+    needs: [test, build]
     runs-on: windows-2025
     permissions:
       contents: read
@@ -189,12 +189,23 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: glassnet-agent-windows-x64.exe
+          path: agent/target/release
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.100.0 # must match rust-toolchain.toml
           targets: x86_64-pc-windows-msvc
-      - name: Build the tray twice and compare
+      - name: Determine package version
+        id: version
         shell: bash
+        working-directory: .
+        run: echo "version=$(sed -n 's/^version = \"\(.*\)\"/\1/p' agent/Cargo.toml | head -1)" >> "$GITHUB_OUTPUT"
+      - name: Build the tray and assemble Windows installer
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           native() { cygpath -w "$1" 2>/dev/null || printf '%s' "$1"; }
@@ -225,62 +236,26 @@ jobs:
             echo "::error::glassnet-tray is not reproducible" >&2
             exit 1
           fi
-          mkdir -p "$GITHUB_WORKSPACE/agent-tray"
-          cp "$RUNNER_TEMP/tray-a.bin" "$GITHUB_WORKSPACE/agent-tray/glassnet-tray-windows-x64.exe"
-          (cd "$GITHUB_WORKSPACE/agent-tray" && sha256sum glassnet-tray-windows-x64.exe > glassnet-tray-windows-x64.exe.sha256)
+          mkdir -p "$GITHUB_WORKSPACE/agent/target/release" "$GITHUB_WORKSPACE/agent-tray/target/release" "$GITHUB_WORKSPACE/dist"
+          cp "$GITHUB_WORKSPACE/agent/target/release/glassnet-agent-windows-x64.exe" "$GITHUB_WORKSPACE/agent/target/release/glassnet-agent.exe"
+          cp "$RUNNER_TEMP/tray-a.bin" "$GITHUB_WORKSPACE/agent-tray/target/release/glassnet-tray.exe"
+      - name: Compile combined Windows installer with native ISCC
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path -LiteralPath $iscc)) { throw "ISCC not found: $iscc" }
+          $agentExe = Join-Path $env:GITHUB_WORKSPACE 'agent\target\release\glassnet-agent.exe'
+          $trayExe = Join-Path $env:GITHUB_WORKSPACE 'agent-tray\target\release\glassnet-tray.exe'
+          $outDir = Join-Path $env:GITHUB_WORKSPACE 'dist'
+          $iss = Join-Path $env:GITHUB_WORKSPACE 'installer\windows\GlassNetAgent.iss'
+          $isccArgs = @("/DAppVersion=$env:VERSION", "/DAgentExe=$agentExe", "/DTrayExe=$trayExe", "/O$outDir", $iss)
+          & $iscc @isccArgs
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          Move-Item -LiteralPath (Join-Path $outDir "GlassNetAgent-$env:VERSION-windows-setup.exe") -Destination (Join-Path $outDir "glassnet-agent-$env:VERSION-windows-x64")
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: glassnet-tray-windows-x64.exe
-          path: |
-            agent-tray/glassnet-tray-windows-x64.exe
-            agent-tray/glassnet-tray-windows-x64.exe.sha256
+          name: glassnet-agent-windows-x64
+          path: dist/glassnet-agent-*-windows-x64
           if-no-files-found: error
-
-  release:
-    name: publish release
-    needs: [build, build-tray]
-    # Releases only from a push of an agent-v* tag. workflow_dispatch can never publish.
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/agent-v')
-    runs-on: ubuntu-24.04
-    # Only this job writes the release and requests the build-provenance attestation (OIDC).
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
-    # This job runs from the repository root, not agent/.
-    defaults:
-      run:
-        working-directory: .
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          path: dist
-          merge-multiple: true
-      - name: Collect assets
-        run: |
-          cd dist
-          ls -la
-          cat ./*.sha256 > SHA256SUMS
-          rm -f ./*.sha256
-      # TODO(authenticode): sign dist/glassnet-agent-windows-x64.exe with an Authenticode certificate
-      # (signtool or Azure Trusted Signing) before the attestation below. Needs a signing identity and secrets,
-      # which would be the first secrets this workflow uses.
-      # Signed build provenance: verify with `gh attestation verify <file> --repo andrewlove12/glassnet-agent`.
-      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
-        with:
-          subject-path: |
-            dist/glassnet-agent-windows-x64.exe
-            dist/glassnet-agent-linux-x64
-            dist/glassnet-agent-linux-arm64
-            dist/glassnet-tray-windows-x64.exe
-      - name: Create release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          tag="${GITHUB_REF_NAME}"
-          version="${tag#agent-v}"
-          gh release create "$tag" dist/* \
-            --title "GlassNet Agent ${version}" \
-            --notes "Windows, Linux x64, and Linux arm64 command-line agent, plus the Windows tray app (glassnet-tray-windows-x64.exe). The Mac command-line zip and the Mac menu-bar app are attached after notarization. Verify with SHA256SUMS. See agent/README.md." \
-            --verify-tag

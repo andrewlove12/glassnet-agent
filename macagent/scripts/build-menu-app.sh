@@ -4,9 +4,9 @@
 set -eu
 cd "$(dirname "$0")/.."
 OUT="${OUT:-build/GlassNet Agent.app}"
-swift build -c release --product GlassNetMenu
-swift build -c release --product glassnet-agent
-BIN_DIR="$(swift build -c release --show-bin-path)"
+swift build -c release --arch arm64 --arch x86_64 --product GlassNetMenu
+swift build -c release --arch arm64 --arch x86_64 --product glassnet-agent
+BIN_DIR="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
 rm -rf "$OUT"
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
 cp "$BIN_DIR/GlassNetMenu" "$OUT/Contents/MacOS/GlassNetMenu"

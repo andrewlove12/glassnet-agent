@@ -11,7 +11,7 @@
 #   GLASSNET_NOTARY_KEYCHAIN keychain that holds the profile (default: the login keychain, which is locked over SSH)
 #   GLASSNET_VERSION         default: the version in Sources/GlassNetAgentCore/Util.swift
 #
-# Output: dist/glassnet-agent-<version>-macos-universal.zip and its .sha256 file.
+# Output: dist/glassnet-agent-<version>-macos.zip (signed and notarized menu app with embedded CLI).
 set -euo pipefail
 
 : "${GLASSNET_SIGN_IDENTITY:?set GLASSNET_SIGN_IDENTITY to the Developer ID Application identity}"
@@ -23,33 +23,27 @@ cd "$here"
 version="${GLASSNET_VERSION:-$(sed -n 's/^public let agentVersion = "\(.*\)"/\1/p' Sources/GlassNetAgentCore/Util.swift)}"
 [ -n "$version" ] || { echo "cannot read the version" >&2; exit 1; }
 
-echo "==> building universal release ($version)"
-swift build -c release --arch arm64 --arch x86_64 --product glassnet-agent
-# The output folder differs by toolchain (.build/apple/... or .build/out/...): ask SwiftPM where it put the product.
-bin_dir="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
-bin="$bin_dir/glassnet-agent"
-[ -x "$bin" ] || { echo "universal binary not found at $bin" >&2; exit 1; }
+echo "==> building universal release menu app ($version)"
+OUT="build/GlassNet Agent.app"
+OUT="$OUT" ./scripts/build-menu-app.sh
+bin="$OUT/Contents/Resources/glassnet-agent"
 lipo -info "$bin"
 
 echo "==> signing (hardened runtime, secure timestamp)"
 codesign --force --options runtime --timestamp --sign "$GLASSNET_SIGN_IDENTITY" "$bin"
-codesign --verify --strict --verbose=2 "$bin"
+codesign --force --options runtime --timestamp --sign "$GLASSNET_SIGN_IDENTITY" "$OUT/Contents/MacOS/GlassNetMenu"
+codesign --verify --deep --strict --verbose=2 "$OUT"
 # The signature must come from the GlassNet team. A wrong identity would still sign, so check the team ID.
 team_id="${GLASSNET_TEAM_ID:-LN378HK5HF}"
 # Capture first: grep -q exits early, and under pipefail the SIGPIPE to codesign would fail the check.
-sig_info="$(codesign -dv --verbose=4 "$bin" 2>&1)"
+sig_info="$(codesign -dv --verbose=4 "$OUT" 2>&1)"
 grep -qx "TeamIdentifier=$team_id" <<<"$sig_info" \
   || { echo "signature TeamIdentifier is not $team_id" >&2; exit 1; }
 
 mkdir -p dist
-zip_name="glassnet-agent-${version}-macos-universal.zip"
+zip_name="glassnet-agent-${version}-macos.zip"
 rm -f "dist/$zip_name"
-# Zip only the binary, at the root of the archive. Stage a copy in its own folder first: --keepParent on $bin
-# would put the build folder (Release/) in the archive as well.
-stage="$(mktemp -d)"
-trap 'rm -rf "$stage"' EXIT
-cp -p "$bin" "$stage/glassnet-agent"
-ditto -c -k "$stage/glassnet-agent" "dist/$zip_name"
+ditto -c -k --keepParent "$OUT" "dist/$zip_name"
 
 echo "==> notarizing (this waits for Apple)"
 notary_kc=()
@@ -60,7 +54,8 @@ echo "$notary_out"
 # --wait can return 0 for a rejected submission: require Accepted.
 grep -q "status: Accepted" <<<"$notary_out" || { echo "notarization was not accepted" >&2; exit 1; }
 
-# A bare command-line binary can't be stapled; the notarization ticket is checked online by Gatekeeper.
-(cd dist && shasum -a 256 "$zip_name" > "$zip_name.sha256")
+xcrun stapler staple "$OUT"
+rm -f "dist/$zip_name"
+ditto -c -k --keepParent "$OUT" "dist/$zip_name"
+# SHA256SUMS is produced only by the final exact-four-asset assembly.
 echo "==> done: dist/$zip_name"
-cat "dist/$zip_name.sha256"
