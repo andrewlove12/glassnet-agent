@@ -4,7 +4,7 @@
 
 #define AppName "GlassNet Agent"
 #ifndef AppVersion
-  #define AppVersion "1.0.6"
+  #define AppVersion "1.0.7"
 #endif
 #ifndef AgentExe
   #define AgentExe "..\..\agent\target\release\glassnet-agent.exe"

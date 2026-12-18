@@ -20,7 +20,8 @@ Release binaries are on the GitHub Releases page for tags `agent-v*`:
 
 | File | For |
 |---|---|
-| `glassnet-agent-windows-x64.exe` | Windows 10/11 (64-bit) |
+| `glassnet-agent-1.0.7-macos.zip` | macOS 14+: signed menu-bar app and embedded agent; extract and open `GlassNet Agent.app` |
+| `glassnet-agent-1.0.7-windows-x64.exe` | Windows 10/11: combined installer for the service and tray app |
 | `glassnet-agent-linux-x64` | Linux x86-64 (Debian, Ubuntu, Fedora, Proxmox host, TrueNAS SCALE, ...) |
 | `glassnet-agent-linux-arm64` | Linux ARM64: Raspberry Pi 3, 4 and 5 running 64-bit Raspberry Pi OS |
 
@@ -28,30 +29,13 @@ Check the download against `SHA256SUMS` in the same release. Linux: `sha256sum -
 
 ## Install: Windows
 
-Release downloads are signed by **Andrew Love**. If Windows shows a different publisher, or none, don't run the file.
-Check it against `SHA256SUMS` from the same release.
+Release 1.0.7 is one Inno Setup installer containing the service agent and tray. Verify its SHA-256 against the exact filename in `SHA256SUMS`, run the `.exe`, and enter the 8-character pairing code when prompted (valid 10 minutes; it may be left blank for later pairing). It registers and starts the machine-level `GlassNetAgent` service as `NT SERVICE\GlassNetAgent` and launches the tray separately in the signed-in user's session. The service runs at boot independently of the tray. Config/token: `C:\ProgramData\GlassNet\Agent\config.toml`; log: `C:\ProgramData\GlassNet\Agent\agent.log`.
 
-1. Create a folder such as `C:\Tools\GlassNet` and put `glassnet-agent-windows-x64.exe` in it. The commands
-   below use that file name, so there is no need to rename it.
-2. In the GlassNet app, open the agent setup and copy the 8-character pairing code. It's valid for 10 minutes.
-3. Open **PowerShell as Administrator** in that folder and pair. The token is stored in
-   `C:\ProgramData\GlassNet\Agent\config.toml`. That folder is locked to SYSTEM and Administrators.
-   ```powershell
-   .\glassnet-agent.exe pair ABCD2345
-   ```
-4. Install it as a service that starts at boot (copies the program to `C:\Program Files\GlassNet Agent\`):
-   ```powershell
-   .\glassnet-agent.exe install
-   .\glassnet-agent.exe status
-   ```
-5. Service logs: `C:\ProgramData\GlassNet\Agent\agent.log` (rotated at 5 MB; the service writes it, not `run` in a
-   console). Service name: `GlassNetAgent`.
+This setup `.exe` is not a CLI; do not use it for `pair`, `install` or `status`. Check the machine service in Services or `sc.exe query GlassNetAgent`. The tray panel reports service state and loads details on request; closing the tray does not stop the service. Uninstall via Apps > Installed apps or the tray; setup removes local pairing data, so reinstall requires a new code.
 
-The service runs as the built-in virtual account `NT SERVICE\GlassNetAgent`, not as SYSTEM. That account can write only
-to the data folder. `install`, `pair`, `status` and `uninstall` need an Administrator prompt. `install` refuses a data folder (or its parent `C:\ProgramData\GlassNet`) that already exists with another owner, with extra
-permissions, or as a junction or symlink. Remove that folder (or run `uninstall --purge`) and install again.
-
-To remove it: `.\glassnet-agent-windows-x64.exe uninstall` (add `--purge` to also delete the config, token and logs). Uninstalling GlassNet Agent from Apps or Control Panel runs `uninstall --purge`: it also deletes `C:\ProgramData\GlassNet`, so pairing needs a new code from the GlassNet app after a reinstall.
+To remove it, use **Apps > Installed apps > GlassNet Agent**. This removes the service, program files, tray app and
+local data, so pairing after reinstall requires a new code. Historical release 1.0.6 used an extensionless Windows
+installer; its published name and hashes remain unchanged.
 
 ## Install: Linux (x64 and Raspberry Pi)
 
@@ -59,7 +43,10 @@ Run these as root (or with `sudo`). The config holds the token: it is mode 0600,
 `glassnet-agent`, and nobody else can read it.
 
 ```sh
-sudo install -m 0755 glassnet-agent-linux-x64 /usr/local/bin/glassnet-agent   # arm64 on a Pi
+# x86-64 Linux (uname -m: x86_64):
+sudo install -m 0755 glassnet-agent-linux-x64 /usr/local/bin/glassnet-agent
+# OR 64-bit ARM Linux / Raspberry Pi (uname -m: aarch64):
+# sudo install -m 0755 glassnet-agent-linux-arm64 /usr/local/bin/glassnet-agent
 sudo glassnet-agent pair ABCD2345              # code from the app, valid 10 minutes
 sudo glassnet-agent install                    # systemd unit, enabled and started now
 glassnet-agent status
@@ -82,7 +69,7 @@ and the user).
 
 ```sh
 glassnet-agent run          # Linux, as root for the default config path
-glassnet-agent-windows-x64.exe run   # Windows, Administrator prompt; Ctrl+C to stop
+Run the installed agent through the service or use the installer to repair/remove it.
 ```
 
 Use `--config <path>` on any command to keep the config somewhere else. Without admin rights on Windows you can pair and
@@ -159,7 +146,7 @@ icacls "C:\ProgramData\GlassNet\Agent" /remove "<your-user>"
 sc.exe start GlassNetAgent
 ```
 
-Check the result with `.\glassnet-agent.exe status` in the folder with the downloaded file, from an Administrator prompt.
+Check the result from the GlassNet Agent tray icon, or run `sc.exe query GlassNetAgent` in an Administrator prompt.
 
 **macOS**
 

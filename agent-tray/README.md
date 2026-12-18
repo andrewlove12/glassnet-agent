@@ -6,6 +6,14 @@ the agent's folder rights and never writes `config.toml` itself.
 
 **The build is unsigned.** Code signing is not part of v1.
 
+## Release 1.0.7 installation
+
+End users download `glassnet-agent-1.0.7-windows-x64.exe` and run the setup wizard. It installs the machine-level `GlassNetAgent` service and this tray as separate components. Pair in the wizard; use the tray to load service results, allow a subnet or uninstall. The downloaded setup is not a CLI and cannot be used for `pair`, `install` or `status`. The service runs at boot independently of the signed-in user's tray; check its state in Services or with `sc.exe query GlassNetAgent`. Apps > Installed apps removes the full installation and pairing data. The tray executable is included in the combined installer, not published separately; build commands below are for contributors.
+
+## Release 1.0.7 installation
+
+End users download `glassnet-agent-1.0.7-windows-x64.exe` and run the setup wizard. It installs the machine-level `GlassNetAgent` service and this tray as separate components. Pair in the wizard; use the tray to load service results, allow a subnet or uninstall. The downloaded setup is not a CLI and cannot be used for `pair`, `install` or `status`. The service runs at boot independently of the signed-in user's tray; check its state in Services or with `sc.exe query GlassNetAgent`. Apps > Installed apps removes the full installation and pairing data. The tray executable is included in the combined installer, not published separately; build commands below are for contributors.
+
 ## The panel
 
 1. Header: the agent's name (or "GlassNet Agent"), and "Agent installed" / "Agent not installed".

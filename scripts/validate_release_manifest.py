@@ -9,12 +9,13 @@ ASSET_PATTERNS = (
     re.compile(r"glassnet-agent-(?P<version>\d+\.\d+\.\d+)-macos\.zip"),
     re.compile(r"glassnet-agent-(?P<version>\d+\.\d+\.\d+)-linux-arm64"),
     re.compile(r"glassnet-agent-(?P<version>\d+\.\d+\.\d+)-linux-x64"),
-    re.compile(r"glassnet-agent-(?P<version>\d+\.\d+\.\d+)-windows-x64"),
+    re.compile(r"glassnet-agent-(?P<version>\d+\.\d+\.\d+)-windows-x64(?:\.exe)?"),
 )
 
 def expected_names(version):
+    windows_suffix = "windows-x64" if version == "1.0.6" else "windows-x64.exe"
     return {f"glassnet-agent-{version}-{suffix}" for suffix in
-            ("macos.zip", "linux-arm64", "linux-x64", "windows-x64")}
+            ("macos.zip", "linux-arm64", "linux-x64", windows_suffix)}
 
 def validate(names, version):
     names = list(names)

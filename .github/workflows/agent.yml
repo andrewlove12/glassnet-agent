@@ -253,9 +253,9 @@ jobs:
           $isccArgs = @("/DAppVersion=$env:VERSION", "/DAgentExe=$agentExe", "/DTrayExe=$trayExe", "/O$outDir", $iss)
           & $iscc @isccArgs
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
-          Move-Item -LiteralPath (Join-Path $outDir "GlassNetAgent-$env:VERSION-windows-setup.exe") -Destination (Join-Path $outDir "glassnet-agent-$env:VERSION-windows-x64")
+          Move-Item -LiteralPath (Join-Path $outDir "GlassNetAgent-$env:VERSION-windows-setup.exe") -Destination (Join-Path $outDir "glassnet-agent-$env:VERSION-windows-x64.exe")
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: glassnet-agent-windows-x64
-          path: dist/glassnet-agent-*-windows-x64
+          path: dist/glassnet-agent-*-windows-x64.exe
           if-no-files-found: error
