@@ -3,7 +3,7 @@
 ; Unsigned. Do not tell users how to click past SmartScreen.
 
 #define AppName "GlassNet Agent"
-#define AppVersion "1.0.4"
+#define AppVersion "1.0.5"
 #ifndef AgentExe
   #define AgentExe "..\..\agent\target\release\glassnet-agent.exe"
 #endif

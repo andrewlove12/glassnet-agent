@@ -8,7 +8,7 @@ public struct AgentError: Error, CustomStringConvertible, Sendable, Equatable {
 }
 
 /// The agent version. Matches agent/Cargo.toml in the Rust agent.
-public let agentVersion = "1.0.4"
+public let agentVersion = "1.0.5"
 
 extension String {
     var trimmedWhitespace: String { trimmingCharacters(in: .whitespacesAndNewlines) }
