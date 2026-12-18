@@ -3,7 +3,9 @@ set -euo pipefail
 version="${1:?usage: assemble-release.sh VERSION DIST_DIR}"
 dist="${2:?usage: assemble-release.sh VERSION DIST_DIR}"
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
-expected=("glassnet-agent-${version}-macos.zip" "glassnet-agent-${version}-linux-arm64" "glassnet-agent-${version}-linux-x64" "glassnet-agent-${version}-windows-x64")
+windows_asset="glassnet-agent-${version}-windows-x64"
+[[ "$version" == "1.0.6" ]] || windows_asset="${windows_asset}.exe"
+expected=("glassnet-agent-${version}-macos.zip" "glassnet-agent-${version}-linux-arm64" "glassnet-agent-${version}-linux-x64" "$windows_asset")
 for name in "${expected[@]}"; do [ -f "$dist/$name" ] || { echo "missing required package: $name" >&2; exit 1; }; done
 actual=() ; while IFS= read -r f; do n="$(basename "$f")"; [[ "$n" == SHA256SUMS ]] || actual+=("$n"); done < <(find "$dist" -maxdepth 1 -type f -print | sort)
 want=(); for n in "${expected[@]}"; do want+=("$n"); done

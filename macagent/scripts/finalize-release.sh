@@ -17,7 +17,9 @@ done
 for name in glassnet-agent-linux-x64 glassnet-agent-linux-arm64; do
   cp "$dist/.download-$name/$name" "$dist/$name"
 done
-cp "$dist/.download-glassnet-agent-windows-x64/glassnet-agent-${version}-windows-x64" "$dist/glassnet-agent-windows-x64"
+windows_asset="glassnet-agent-${version}-windows-x64"
+[[ "$version" == "1.0.6" ]] || windows_asset="${windows_asset}.exe"
+cp "$dist/.download-glassnet-agent-windows-x64/$windows_asset" "$dist/$windows_asset"
 rm -rf "$dist"/.download-*
 [[ -f "$dist/glassnet-agent-${version}-macos.zip" ]] || { echo "run macagent/scripts/release.sh first to sign/notarize the menu app" >&2; exit 1; }
 bash macagent/scripts/assemble-release.sh "$version" "$dist"

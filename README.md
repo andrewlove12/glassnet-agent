@@ -32,11 +32,11 @@ Release binaries are on the [Releases page](https://github.com/andrewlove12/glas
 
 | File | For |
 |---|---|
-| `glassnet-agent-windows-x64.exe` | Windows 10/11 (64-bit) |
+| `glassnet-agent-1.0.7-windows-x64.exe` | Windows 10/11 (64-bit): one installer for the agent service and tray app |
 | `glassnet-agent-linux-x64` | Linux x86-64 (Debian, Ubuntu, Fedora, Proxmox host, TrueNAS SCALE, ...) |
 | `glassnet-agent-linux-arm64` | Linux ARM64: Raspberry Pi 3, 4 and 5 running 64-bit Raspberry Pi OS |
 
-The macOS agent is not attached by the release workflow yet. See [macagent/README.md](macagent/README.md).
+The macOS release is `glassnet-agent-1.0.7-macos.zip`; it contains the signed menu-bar app with the agent bundled. See [macagent/README.md](macagent/README.md).
 
 The agent never downloads or installs updates by itself. To update, download a new release, verify it (below), and install it.
 
@@ -47,14 +47,14 @@ Each release includes a `SHA256SUMS` file with the SHA-256 of each binary. Check
 **Windows (PowerShell)**
 
 ```powershell
-Get-FileHash .\glassnet-agent-windows-x64.exe -Algorithm SHA256
+Get-FileHash .\glassnet-agent-1.0.7-windows-x64.exe -Algorithm SHA256
 ```
 
 Compare the hash with the line for `glassnet-agent-windows-x64.exe` in `SHA256SUMS`. Or compare in one step:
 
 ```powershell
-$want = (Select-String -Path .\SHA256SUMS -Pattern 'glassnet-agent-windows-x64\.exe').Line.Split(' ')[0]
-$got  = (Get-FileHash .\glassnet-agent-windows-x64.exe -Algorithm SHA256).Hash
+$want = (Select-String -Path .\SHA256SUMS -Pattern 'glassnet-agent-1\.0\.7-windows-x64\.exe').Line.Split(' ')[0]
+$got  = (Get-FileHash .\glassnet-agent-1.0.7-windows-x64.exe -Algorithm SHA256).Hash
 if ($got -eq $want) { 'OK' } else { 'MISMATCH: do not run this file' }
 ```
 
@@ -76,7 +76,7 @@ shasum -a 256 -c SHA256SUMS --ignore-missing
 gh attestation verify glassnet-agent-linux-x64 --repo andrewlove12/glassnet-agent
 ```
 
-Replace the file name with the one you downloaded. An attestation is a signed record from GitHub that this file was built by this repository's GitHub Actions workflow, from a specific commit. It does not prove the code is safe. It tells you where and how the file was built. The attestation covers the three binaries, not `SHA256SUMS` itself, so run `gh attestation verify` on the binary.
+Replace the file name with the one you downloaded. An attestation is a signed record from GitHub that this file was built by this repository's GitHub Actions workflow, from a specific commit. It does not prove the code is safe. It tells you where and how the file was built. The attestation covers the release executables, not `SHA256SUMS` itself, so run `gh attestation verify` on the binary.
 
 ## Why isn't the Windows build signed?
 
@@ -86,14 +86,14 @@ The agent is open source, and the Windows binary is built in public by GitHub Ac
 
 1. In the GlassNet app, open the agent setup. It shows an 8-character pairing code, valid for 10 minutes.
 2. Follow the install steps for your platform:
-   - Windows: [agent/README.md, Install: Windows](agent/README.md#install-windows)
+   - Windows: download and run `glassnet-agent-1.0.7-windows-x64.exe`; it installs both the agent service and tray app. Details: [agent/README.md, Install: Windows](agent/README.md#install-windows)
    - Linux and Raspberry Pi: [agent/README.md, Install: Linux](agent/README.md#install-linux-x64-and-raspberry-pi)
-   - macOS: [macagent/README.md, Use](macagent/README.md#use)
+   - macOS: install the bundled `GlassNet Agent.app` from the signed release zip. Details: [macagent/README.md, Use](macagent/README.md#use)
 
 ## Uninstall
 
 - **Windows, Apps or Control Panel**: uninstall **GlassNet Agent** there. This removes the service, the program files and the local data in `C:\ProgramData\GlassNet` (pairing token, configuration and logs). Installing again then needs a new pairing code from the GlassNet app. If the uninstall cannot remove the service or that data, it stops with a message and the program files stay installed. Fix the reason, then uninstall again.
-- **Windows, command line** (Administrator PowerShell, in the folder with the downloaded file): `.\glassnet-agent-windows-x64.exe uninstall`. Add `--purge` to also delete the config, token and logs, as Apps does.
+- **Windows, command line** (Administrator PowerShell, in the folder with the downloaded file): `.\glassnet-agent-1.0.7-windows-x64.exe uninstall`. Add `--purge` to also delete the config, token and logs, as Apps does.
 - **Linux**: `sudo glassnet-agent uninstall`. Add `--purge` to also delete `/etc/glassnet-agent/`, `/var/lib/glassnet-agent/` and the service user.
 - **macOS**: `sudo /Library/PrivilegedHelperTools/com.glasssec.glassnet-agent uninstall`. Add `--purge` to also delete the config and token.
 

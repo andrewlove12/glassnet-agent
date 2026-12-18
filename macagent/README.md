@@ -10,7 +10,7 @@ same wire protocol, and enforces the same local rules: see [`agent/DESIGN.md`](.
 
 ## Use
 
-The first time, run the downloaded binary from the folder you downloaded it to. It isn't installed yet:
+For release 1.0.7, download and extract `glassnet-agent-1.0.7-macos.zip`, then open the bundled `GlassNet Agent.app`. The app includes the CLI and menu-bar UI; setup runs from its menu. For manual CLI installation, the signed binary is available in the package:
 
 ```sh
 sudo ./glassnet-agent pair ABCD2345            # code from the GlassNet app, valid 10 minutes
