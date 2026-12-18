@@ -10,7 +10,7 @@
 
 pub const SID_SYSTEM: &str = "S-1-5-18";
 pub const SID_ADMINS: &str = "S-1-5-32-544";
-/// BUILTIN\\Users. Read and execute on the program folder only, so the signed-in user can start the tray.
+/// BUILTIN\\Users. Read and execute on the program folder and service executable, so the signed-in user can start the tray.
 pub const SID_USERS: &str = "S-1-5-32-545";
 pub const SERVICE_ACCOUNT: &str = "NT SERVICE\\GlassNetAgent";
 /// Service SIDs (virtual service accounts) all start with this. Only an administrator can add one to a folder ACL.
@@ -65,9 +65,9 @@ fn grant(sid: &str, rights: Rights, inherit: bool) -> Grant {
 /// The grant list that locks the installed program.
 ///
 /// The folder (`dir`) is inherited: SYSTEM and Administrators full control, the service account read and execute,
-/// and BUILTIN\\Users read and execute. Users can open the tray in that folder. Read and execute does not let them
-/// add or replace a file. The service exe is then given its own protected list (`dir` false): SYSTEM, Administrators,
-/// and the service account only, so a user's rights on the folder do not reach the program the service runs.
+/// and BUILTIN\\Users read and execute. Users can open the tray and service executable in that folder. Read and
+/// execute does not let them add or replace a file. Both the folder and executable get protected ACLs so the folder's
+/// Users grant cannot be inherited to unexpected files.
 pub fn program_grants(service_sid: &str, dir: bool) -> Vec<Grant> {
     let mut out = vec![
         grant(SID_SYSTEM, Rights::Full, dir),
@@ -76,6 +76,10 @@ pub fn program_grants(service_sid: &str, dir: bool) -> Vec<Grant> {
     ];
     if dir {
         out.push(grant(SID_USERS, Rights::ReadExecute, true));
+    } else {
+        // The directory is protected too, so this explicit file ACE is needed; the folder's Users ACE cannot
+        // flow into the executable. RX lets the interactive user launch the service binary, never modify it.
+        out.push(grant(SID_USERS, Rights::ReadExecute, false));
     }
     out
 }
@@ -566,26 +570,19 @@ mod program_grant_tests {
     }
 
     #[test]
-    fn file_grants_have_no_inheritance_flags_and_never_name_users() {
-        let s = sddl(&program_grants("S-1-5-80-9", false));
+    fn file_grants_are_protected_and_give_users_read_execute_only() {
+        let grants = program_grants("S-1-5-80-9", false);
+        let s = sddl(&grants);
         assert!(
             !s.contains("OI") && !s.contains("CI"),
             "a file takes no inheritance flags: {s}"
         );
-        for bad in [
-            "S-1-5-32-545",
-            "S-1-1-0",
-            "S-1-5-11",
-            ";;;BU)",
-            ";;;AU)",
-            ";;;WD)",
-            ";;;IU)",
-        ] {
-            assert!(!s.contains(bad), "{bad} must not be granted: {s}");
-        }
+        let users = grants.iter().find(|g| g.sid == SID_USERS).unwrap();
+        assert_eq!(users.rights, Rights::ReadExecute);
+        assert!(!users.inherit);
         assert_eq!(
             s,
-            "D:P(A;;FA;;;S-1-5-18)(A;;FA;;;S-1-5-32-544)(A;;FRFX;;;S-1-5-80-9)"
+            "D:P(A;;FA;;;S-1-5-18)(A;;FA;;;S-1-5-32-544)(A;;FRFX;;;S-1-5-80-9)(A;;FRFX;;;S-1-5-32-545)"
         );
     }
 

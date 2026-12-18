@@ -765,8 +765,32 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// Non-elevated Windows integration check: the real file DACL permits Users to open the executable for
+    /// read/execute but rejects write access. Uses only a disposable temp file and never touches Program Files.
+    #[test]
+    fn ordinary_user_can_read_execute_but_not_modify_locked_program_file() {
+        if is_elevated() {
+            eprintln!("SKIPPED ordinary_user_can_read_execute_but_not_modify_locked_program_file: run tests unelevated");
+            return;
+        }
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = scratch("user-exe-rx");
+        let bin = root.join("glassnet-agent.exe");
+        fs::write(&bin, b"disposable test image").unwrap();
+        set_dacl_only(&bin, &acl::program_grants(TEST_SVC, false)).unwrap();
+
+        assert_eq!(fs::read(&bin).unwrap(), b"disposable test image");
+        let execute = fs::OpenOptions::new().access_mode(0x0020).open(&bin);
+        assert!(execute.is_ok(), "Users should have FILE_EXECUTE: {execute:?}");
+        let write = fs::OpenOptions::new().write(true).open(&bin);
+        assert!(write.is_err(), "Users must not have write access");
+
+        unlock(&bin);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     /// The access masks Windows stores for the three grant kinds are the documented values: FA on SYSTEM and
-    /// Administrators, FRFX for the service on the program folder and exe, Modify for the service on the data folder.
+    /// Administrators, FRFX for the service and Users on the program folder and exe, Modify for the service on data.
     #[test]
     fn stored_masks_are_the_documented_values() {
         let root = scratch("masks");
@@ -808,9 +832,11 @@ mod tests {
             mask_of(prog_aces.clone(), acl::SID_ADMINS),
             Some(0x001F_01FF)
         );
-        assert_eq!(mask_of(prog_aces, TEST_SVC), Some(0x0012_00A9));
+        assert_eq!(mask_of(prog_aces.clone(), TEST_SVC), Some(0x0012_00A9));
+        assert_eq!(mask_of(prog_aces, acl::SID_USERS), Some(0x0012_00A9));
         assert_eq!(mask_of(bin_aces.clone(), TEST_SVC), Some(0x0012_00A9));
-        assert_eq!(bin_aces.len(), 3);
+        assert_eq!(mask_of(bin_aces.clone(), acl::SID_USERS), Some(0x0012_00A9));
+        assert_eq!(bin_aces.len(), 4);
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -827,13 +853,13 @@ mod tests {
         fs::write(&bin, b"x").unwrap();
 
         // The service given FILE_ALL_ACCESS on the exe where FRFX is expected.
-        let wide_exe = format!("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;{TEST_SVC})");
+        let wide_exe = format!("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;{TEST_SVC})(A;;FRFX;;;BU)");
         apply_sddl(&bin, &wide_exe, true).unwrap();
         // The service given FILE_ALL_ACCESS on the data folder where Modify (0x1301BF) is expected.
         let wide_data = format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{TEST_SVC})");
         apply_sddl(&data, &wide_data, true).unwrap();
         // One extra write bit on the exe: FRFX | FILE_WRITE_DATA (0x2) = 0x1200AB.
-        let one_bit = format!("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200ab;;;{TEST_SVC})");
+        let one_bit = format!("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200ab;;;{TEST_SVC})(A;;FRFX;;;BU)");
         let exe_one_bit_root = root.join("OneBit");
         fs::create_dir_all(&exe_one_bit_root).unwrap();
         let one_bit_exe = exe_one_bit_root.join("glassnet-agent.exe");
