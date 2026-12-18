@@ -50,7 +50,7 @@ Each release includes a `SHA256SUMS` file with the SHA-256 of each binary. Check
 Get-FileHash .\glassnet-agent-1.0.7-windows-x64.exe -Algorithm SHA256
 ```
 
-Compare the hash with the line for `glassnet-agent-windows-x64.exe` in `SHA256SUMS`. Or compare in one step:
+Compare the hash with the line for `glassnet-agent-1.0.7-windows-x64.exe` in `SHA256SUMS`. Or compare in one step:
 
 ```powershell
 $want = (Select-String -Path .\SHA256SUMS -Pattern 'glassnet-agent-1\.0\.7-windows-x64\.exe').Line.Split(' ')[0]
