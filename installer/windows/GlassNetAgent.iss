@@ -101,7 +101,15 @@ begin
     Exit;
   end;
   if ResultCode <> 0 then
-    MsgBox('GlassNet Agent is installed, but pairing failed. Check the code and pair again from an Administrator command prompt: glassnet-agent pair CODE', mbError, MB_OK);
+  begin
+    MsgBox('GlassNet Agent is installed, but pairing failed (exit code ' + IntToStr(ResultCode) + '). Check the code and pair again from an Administrator command prompt: glassnet-agent pair CODE', mbError, MB_OK);
+    Exit;
+  end;
+  // The service installer only starts an already-paired agent. Pairing happens after [Run], so start it now.
+  if not Exec(ExpandConstant('{sys}\sc.exe'), 'start GlassNetAgent', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    MsgBox('GlassNet Agent is paired, but Windows could not start its service. Start it from an Administrator command prompt: sc start GlassNetAgent', mbError, MB_OK)
+  else if (ResultCode <> 0) and (ResultCode <> 1056) then
+    MsgBox('GlassNet Agent is paired, but Windows could not start its service (exit code ' + IntToStr(ResultCode) + '). Start it from an Administrator command prompt: sc start GlassNetAgent', mbError, MB_OK);
 end;
 
 // True if Path is a junction, symlink or other reparse point. Inno has no attribute call, so the entry is listed
